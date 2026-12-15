@@ -3,9 +3,9 @@ import { normalizeEntityName } from "@/lib/fuzzy"
 
 /**
  * A vendor alias is a confirmed identity: "the payer string ABC Trading on the
- * bank feed is really ABC Traders Ltd". Aliases are learned when a human
- * approves a fuzzy reconciliation match, and are consulted before treating a
- * payer as a different vendor.
+ * bank feed is really ABC Traders Ltd". Aliases are per workspace, learned when
+ * a human approves a fuzzy reconciliation match, and are consulted before
+ * treating a payer as a different vendor.
  */
 export interface AliasRecord {
   alias: string
@@ -20,7 +20,7 @@ export type AliasIndex = Map<string, AliasRecord>
 
 type AliasClient = {
   vendorAlias: {
-    findMany: () => Promise<
+    findMany: (args: { where: { orgId: string } }) => Promise<
       Array<{
         alias: string
         aliasClean: string
@@ -31,11 +31,12 @@ type AliasClient = {
       }>
     >
     findUnique: (args: {
-      where: { alias: string }
+      where: { orgId_alias: { orgId: string; alias: string } }
     }) => Promise<{ alias: string; confidence: number } | null>
     upsert: (args: {
-      where: { alias: string }
+      where: { orgId_alias: { orgId: string; alias: string } }
       create: {
+        orgId: string
         alias: string
         aliasClean: string
         vendor: string
@@ -55,9 +56,10 @@ type AliasClient = {
 }
 
 export async function loadVendorAliasIndex(
+  orgId: string,
   client: AliasClient = prisma as unknown as AliasClient,
 ): Promise<AliasIndex> {
-  const rows = await client.vendorAlias.findMany()
+  const rows = await client.vendorAlias.findMany({ where: { orgId } })
   const index: AliasIndex = new Map()
   for (const row of rows) {
     const existing = index.get(row.aliasClean)
@@ -103,6 +105,7 @@ export function isSameVendor(
 
 export async function learnVendorAlias(
   input: {
+    orgId: string
     alias: string
     vendor: string
     source?: string
@@ -118,12 +121,15 @@ export async function learnVendorAlias(
 
   if (!aliasClean || !vendorClean || aliasClean === vendorClean) return null
 
-  const existing = await client.vendorAlias.findUnique({ where: { alias } })
+  const existing = await client.vendorAlias.findUnique({
+    where: { orgId_alias: { orgId: input.orgId, alias } },
+  })
   const confidence = Math.max(existing?.confidence ?? 0, input.confidence ?? 100)
 
   return client.vendorAlias.upsert({
-    where: { alias },
+    where: { orgId_alias: { orgId: input.orgId, alias } },
     create: {
+      orgId: input.orgId,
       alias,
       aliasClean,
       vendor,

@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache"
 
-import { getCurrentUser } from "@/lib/auth"
+import { can, getOrgContext } from "@/lib/org"
 import {
   decideReviewItem,
   ReviewDecisionError,
@@ -18,14 +18,26 @@ async function decide(
   decision: "approved" | "rejected",
   note?: string,
 ): Promise<ReviewActionState> {
-  const user = await getCurrentUser()
+  const context = await getOrgContext()
+  if (!context) return { ok: false, error: "Sign in to decide review items." }
+  if (!can(context.role, "review")) {
+    return { ok: false, error: `Your role (${context.role}) cannot decide review items.` }
+  }
+
   try {
-    const result = await decideReviewItem({ itemId: id, decision, note, user })
+    const result = await decideReviewItem({
+      itemId: id,
+      decision,
+      note,
+      user: context.user,
+      orgId: context.org.id,
+    })
     revalidatePath("/dashboard/review")
     revalidatePath("/dashboard")
     revalidatePath("/dashboard/reports")
     revalidatePath("/dashboard/reconciliation")
     revalidatePath("/dashboard/compliance")
+    revalidatePath("/dashboard/accounting")
     return { ok: true, ...result }
   } catch (error) {
     if (error instanceof ReviewDecisionError) {

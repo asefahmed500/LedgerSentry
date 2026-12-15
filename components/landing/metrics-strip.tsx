@@ -5,7 +5,15 @@ import { prisma } from "@/lib/db"
 import type { EvalMetrics } from "@/lib/types"
 
 async function latestMetrics() {
+  // Marketing numbers come from the public demo workspace only, never from a
+  // customer organization.
+  const demoOrg = await prisma.organization.findFirst({
+    where: { slug: "default" },
+    select: { id: true },
+  })
+  if (!demoOrg) return new Map<string, EvalMetrics>()
   const rows = await prisma.evalResult.findMany({
+    where: { orgId: demoOrg.id },
     orderBy: { createdAt: "desc" },
     take: 8,
   })

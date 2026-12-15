@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db"
+import { postPaymentReceived } from "@/lib/accounting/posting"
 import { learnVendorAlias } from "@/lib/vendor-alias"
 
 export class ReviewDecisionError extends Error {
@@ -16,6 +17,7 @@ export interface ReviewDecisionInput {
   decision: "approved" | "rejected"
   note?: string | null
   user: { id: string; email: string } | null
+  orgId: string
 }
 
 export interface ReviewDecisionResult {
@@ -43,7 +45,9 @@ export async function decideReviewItem(
   const note = (input.note ?? "").trim().slice(0, 1000) || null
 
   return prisma.$transaction(async (tx) => {
-    const item = await tx.reviewItem.findUnique({ where: { id: input.itemId } })
+    const item = await tx.reviewItem.findFirst({
+      where: { id: input.itemId, orgId: input.orgId },
+    })
     if (!item) throw new ReviewDecisionError("Review item not found", 404)
     if (item.status !== "pending") {
       throw new ReviewDecisionError(`This item was already ${item.status}`, 409)
@@ -63,8 +67,8 @@ export async function decideReviewItem(
     let aliasLearned: string | null = null
 
     if (item.kind === "reconciliation") {
-      const match = await tx.matchResult.findUnique({
-        where: { id: item.refId },
+      const match = await tx.matchResult.findFirst({
+        where: { id: item.refId, orgId: input.orgId },
         include: { invoice: true, transaction: true },
       })
       if (match) {
@@ -84,6 +88,7 @@ export async function decideReviewItem(
         if (input.decision === "approved" && match.transaction) {
           const learned = await learnVendorAlias(
             {
+              orgId: input.orgId,
               alias: match.transaction.payer,
               vendor: match.invoice.vendor,
               source: "review",
@@ -96,12 +101,37 @@ export async function decideReviewItem(
             effect += ` Vendor alias learned (${aliasLearned}).`
           }
         }
+        if (
+          input.decision === "approved" &&
+          match.transaction &&
+          match.status !== "unmatched"
+        ) {
+          const shared = await tx.matchResult.count({
+            where: { transactionId: match.transactionId, id: { not: match.id } },
+          })
+          if (shared === 0) {
+            await postPaymentReceived(tx, {
+              orgId: input.orgId,
+              matchId: match.id,
+              invoiceNumber: match.invoice.number,
+              amount: match.transaction.amount.toString(),
+              date: match.transaction.date,
+              reference: match.transaction.reference,
+              channel: match.transaction.channel,
+              postedBy: user.email,
+            })
+            effect += " Payment posted to the ledger."
+          } else {
+            effect +=
+              " Payment not auto-posted: one payment covers several invoices."
+          }
+        }
       } else {
         effect = "The referenced match result no longer exists; only the queue item was updated."
       }
     } else if (item.kind === "compliance") {
       const updated = await tx.complianceResult.updateMany({
-        where: { documentId: item.refId, engine: "agent" },
+        where: { documentId: item.refId, orgId: input.orgId, engine: "agent" },
         data: {
           reviewStatus: input.decision,
           reviewedBy: user.email,

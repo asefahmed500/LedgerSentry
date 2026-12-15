@@ -8,16 +8,57 @@ datasource db {
 }
 
 model User {
-  id           String   @id @default(cuid())
+  id           String       @id @default(cuid())
   name         String
-  email        String   @unique
+  email        String       @unique
   passwordHash String
-  createdAt    DateTime @default(now())
+  createdAt    DateTime     @default(now())
+  memberships  Membership[]
+}
+
+/// A tenant. Every business record belongs to exactly one organization.
+model Organization {
+  id                String   @id @default(cuid())
+  name              String
+  slug              String   @unique
+  plan              String   @default("free")
+  booksLockedThrough DateTime?
+  createdAt         DateTime @default(now())
+
+  memberships     Membership[]
+  invoices        Invoice[]
+  transactions    Transaction[]
+  policyDocuments PolicyDocument[]
+  rules           Rule[]
+  reviewItems     ReviewItem[]
+  agentRuns       AgentRun[]
+  evalResults     EvalResult[]
+  vendorAliases   VendorAlias[]
+  accounts        Account[]
+  journalEntries  JournalEntry[]
+  matchResults    MatchResult[]
+  complianceResults ComplianceResult[]
+}
+
+/// A user's seat in an organization. Role is the authorization boundary.
+model Membership {
+  id        String       @id @default(cuid())
+  orgId     String
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      String       @default("owner")
+  createdAt DateTime     @default(now())
+
+  @@unique([orgId, userId])
+  @@index([userId])
 }
 
 model Invoice {
   id             String          @id @default(cuid())
-  number         String          @unique
+  orgId          String
+  org            Organization    @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  number         String
   vendor         String
   vendorClean    String
   amount         Decimal         @db.Decimal(14, 2)
@@ -34,26 +75,32 @@ model Invoice {
   createdAt      DateTime        @default(now())
   matchResults   MatchResult[]
 
-  @@index([vendorClean])
+  @@unique([orgId, number])
+  @@index([orgId, vendorClean])
   @@index([poId])
 }
 
 model Transaction {
-  id         String   @id @default(cuid())
-  reference  String   @unique
-  payer      String
-  amount     Decimal  @db.Decimal(14, 2)
-  date       DateTime
-  channel    String   @default("bank")
-  coversKey  String?
-  createdAt  DateTime @default(now())
+  id           String        @id @default(cuid())
+  orgId        String
+  org          Organization  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  reference    String
+  payer        String
+  amount       Decimal       @db.Decimal(14, 2)
+  date         DateTime
+  channel      String        @default("bank")
+  coversKey    String?
+  createdAt    DateTime      @default(now())
   matchResults MatchResult[]
 
-  @@index([payer])
+  @@unique([orgId, reference])
+  @@index([orgId, payer])
 }
 
 model MatchResult {
   id            String        @id @default(cuid())
+  orgId         String
+  org           Organization  @relation(fields: [orgId], references: [id], onDelete: Cascade)
   invoiceId     String
   invoice       Invoice       @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
   transactionId String?
@@ -73,21 +120,28 @@ model MatchResult {
   @@unique([invoiceId, engine])
   @@index([engine, status])
   @@index([reviewStatus])
+  @@index([orgId])
 }
 
 model Rule {
-  id             String             @id @default(cuid())
-  code           String             @unique
-  category       String
-  description    String
-  keywords       String[]
-  severity       String             @default("major")
-  compliance     ComplianceResult[]
+  id         String             @id @default(cuid())
+  orgId      String
+  org        Organization       @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  code       String
+  category   String
+  description String
+  keywords   String[]
+  severity   String             @default("major")
+  compliance ComplianceResult[]
+
+  @@unique([orgId, code])
 }
 
 model PolicyDocument {
   id                 String             @id @default(cuid())
-  title              String             @unique
+  orgId              String
+  org                Organization       @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  title              String
   vendor             String
   text               String
   pdfPath            String?
@@ -96,11 +150,14 @@ model PolicyDocument {
   results            ComplianceResult[]
   invoices           Invoice[]
 
-  @@index([vendor])
+  @@unique([orgId, title])
+  @@index([orgId, vendor])
 }
 
 model ComplianceResult {
   id            String         @id @default(cuid())
+  orgId         String
+  org           Organization   @relation(fields: [orgId], references: [id], onDelete: Cascade)
   documentId    String
   document      PolicyDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
   ruleId        String
@@ -119,39 +176,47 @@ model ComplianceResult {
   @@unique([documentId, ruleId, engine])
   @@index([engine, status])
   @@index([reviewStatus])
+  @@index([orgId])
 }
 
 model ReviewItem {
-  id           String    @id @default(cuid())
+  id           String       @id @default(cuid())
+  orgId        String
+  org          Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
   kind         String
   refId        String
   reason       String
-  status       String    @default("pending")
+  status       String       @default("pending")
   decidedBy    String?
   decidedAt    DateTime?
   decisionNote String?
-  createdAt    DateTime  @default(now())
+  createdAt    DateTime     @default(now())
 
-  @@index([status])
+  @@index([orgId, status])
 }
 
 model VendorAlias {
-  id          String   @id @default(cuid())
-  alias       String   @unique
+  id          String       @id @default(cuid())
+  orgId       String
+  org         Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  alias       String
   aliasClean  String
   vendor      String
   vendorClean String
-  source      String   @default("review")
-  confidence  Int      @default(100)
+  source      String       @default("review")
+  confidence  Int          @default(100)
   createdBy   String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
 
-  @@index([vendorClean])
+  @@unique([orgId, alias])
+  @@index([orgId, vendorClean])
 }
 
 model AgentRun {
   id         String      @id @default(cuid())
+  orgId      String
+  org        Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
   kind       String
   model      String
   inputRef   String
@@ -161,6 +226,8 @@ model AgentRun {
   startedAt  DateTime    @default(now())
   finishedAt DateTime?
   steps      AgentStep[]
+
+  @@index([orgId, startedAt])
 }
 
 model AgentStep {
@@ -179,9 +246,66 @@ model AgentStep {
 }
 
 model EvalResult {
-  id        String   @id @default(cuid())
+  id        String       @id @default(cuid())
+  orgId     String
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
   engine    String
   task      String
   metrics   Json
-  createdAt DateTime @default(now())
+  createdAt DateTime     @default(now())
+
+  @@index([orgId, createdAt])
+}
+
+/// Chart-of-accounts ledger. One row per account per organization.
+model Account {
+  id            String        @id @default(cuid())
+  orgId         String
+  org           Organization  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  code          String
+  name          String
+  type          String
+  normalBalance String
+  archived      Boolean       @default(false)
+  createdAt     DateTime      @default(now())
+  journalLines  JournalLine[]
+
+  @@unique([orgId, code])
+  @@index([orgId, type])
+}
+
+/// Immutable double-entry journal. Corrections are reversals, never edits.
+model JournalEntry {
+  id           String         @id @default(cuid())
+  orgId        String
+  org          Organization   @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  date         DateTime
+  memo         String
+  source       String         @default("manual")
+  sourceRef    String?
+  status       String         @default("posted")
+  postedBy     String?
+  postedAt     DateTime       @default(now())
+  reversalOfId String?        @unique
+  reversalOf   JournalEntry?  @relation("EntryReversal", fields: [reversalOfId], references: [id])
+  reversedBy   JournalEntry?  @relation("EntryReversal")
+  lines        JournalLine[]
+  createdAt    DateTime       @default(now())
+
+  @@unique([orgId, source, sourceRef])
+  @@index([orgId, date])
+}
+
+model JournalLine {
+  id          String       @id @default(cuid())
+  entryId     String
+  entry       JournalEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  accountId   String
+  account     Account      @relation(fields: [accountId], references: [id])
+  debit       Decimal      @default(0) @db.Decimal(16, 2)
+  credit      Decimal      @default(0) @db.Decimal(16, 2)
+  description String?
+
+  @@index([entryId])
+  @@index([accountId])
 }

@@ -1,13 +1,15 @@
 import { expect, test } from "@playwright/test"
 
-import { cleanupQaRules, disconnectDb, prisma, qaSuffix } from "../helpers/db"
+import { cleanupQaRules, disconnectDb, getDefaultOrgId, prisma, qaSuffix } from "../helpers/db"
 
 const suffix = qaSuffix()
 const CODE = `QA-${suffix}`
+let orgId: string
 
 test.describe("rulebook CRUD with server-side validation", () => {
   test.beforeEach(async () => {
     await cleanupQaRules()
+    orgId = await getDefaultOrgId()
   })
 
   test.afterAll(async () => {
@@ -26,7 +28,7 @@ test.describe("rulebook CRUD with server-side validation", () => {
     const row = page.getByRole("row").filter({ hasText: CODE })
     await expect(row).toBeVisible()
 
-    const created = await prisma.rule.findUnique({ where: { code: CODE } })
+    const created = await prisma.rule.findFirst({ where: { code: CODE, orgId } })
     expect(created).not.toBeNull()
     expect(created!.keywords).toEqual(["net 30", "30 days"])
 
@@ -37,7 +39,7 @@ test.describe("rulebook CRUD with server-side validation", () => {
     await page.getByRole("button", { name: "Save changes" }).click()
     await expect(row).toContainText("must not exceed 45 days")
 
-    const updated = await prisma.rule.findUnique({ where: { code: CODE } })
+    const updated = await prisma.rule.findFirst({ where: { code: CODE, orgId } })
     expect(updated!.description).toContain("45 days")
 
     await row.getByRole("button", { name: `Delete ${CODE}` }).click()
@@ -54,7 +56,7 @@ test.describe("rulebook CRUD with server-side validation", () => {
     await expect(row).toHaveCount(0)
 
     await expect
-      .poll(async () => prisma.rule.findUnique({ where: { code: CODE } }))
+      .poll(async () => prisma.rule.findFirst({ where: { code: CODE, orgId } }))
       .toBeNull()
   })
 
@@ -72,7 +74,7 @@ test.describe("rulebook CRUD with server-side validation", () => {
     await page.getByRole("button", { name: "Create rule" }).click()
     await expect(page.getByText(`A rule with code ${CODE} already exists.`)).toBeVisible()
 
-    expect(await prisma.rule.count({ where: { code: CODE } })).toBe(1)
+    expect(await prisma.rule.count({ where: { code: CODE, orgId } })).toBe(1)
   })
 
   test("invalid input is rejected with a business message", async ({ page }) => {
@@ -82,6 +84,6 @@ test.describe("rulebook CRUD with server-side validation", () => {
     await page.locator("#rule-description").fill("desc")
     await page.getByRole("button", { name: "Create rule" }).click()
     await expect(page.getByText(/Code must be 1-20 characters/)).toBeVisible()
-    expect(await prisma.rule.count({ where: { code: "not a valid code!" } })).toBe(0)
+    expect(await prisma.rule.count({ where: { code: "not a valid code!", orgId } })).toBe(0)
   })
 })

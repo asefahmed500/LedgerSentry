@@ -1,6 +1,12 @@
 import { expect, test } from "@playwright/test"
 
-import { disconnectDb, prisma } from "../helpers/db"
+import { disconnectDb, getDefaultOrgId, prisma } from "../helpers/db"
+
+let orgId: string
+
+test.beforeAll(async () => {
+  orgId = await getDefaultOrgId()
+})
 
 test.describe.configure({ timeout: 600_000 })
 
@@ -67,8 +73,8 @@ test.describe("compliance workspace", () => {
     const body = await response.json()
 
     if (response.status() !== 200) {
-      const document = await prisma.policyDocument.findUnique({
-        where: { title: documentTitle },
+      const document = await prisma.policyDocument.findFirst({
+        where: { title: documentTitle, orgId },
       })
       const run = await prisma.agentRun.findFirst({
         where: { kind: "compliance", inputRef: document!.id },

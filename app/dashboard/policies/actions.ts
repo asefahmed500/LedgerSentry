@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache"
 import { Prisma } from "@/generated/client"
 
-import { getCurrentUser } from "@/lib/auth"
+import { can, getOrgContext } from "@/lib/org"
 import { prisma } from "@/lib/db"
 
 export interface RuleInput {
@@ -61,19 +61,30 @@ function validate(input: RuleInput): string | null {
   return null
 }
 
+async function authorize(capability: "write_books" | "delete_data") {
+  const context = await getOrgContext()
+  if (!context) return { ok: false as const, error: "Sign in to manage the rulebook." }
+  if (!can(context.role, capability)) {
+    return { ok: false as const, error: `Your role (${context.role}) cannot modify the rulebook.` }
+  }
+  return { ok: true as const, context }
+}
+
 function revalidateRulebook() {
   revalidatePath("/dashboard/policies")
   revalidatePath("/dashboard/compliance")
 }
 
 export async function createRule(input: RuleInput): Promise<RuleActionResult> {
-  if (!(await getCurrentUser())) return { ok: false, error: "Sign in to manage the rulebook." }
+  const auth = await authorize("write_books")
+  if (!auth.ok) return { ok: false, error: auth.error }
   const problem = validate(input)
   if (problem) return { ok: false, error: problem }
 
   try {
     await prisma.rule.create({
       data: {
+        orgId: auth.context.org.id,
         code: input.code.trim(),
         category: input.category,
         description: input.description.trim(),
@@ -93,11 +104,15 @@ export async function createRule(input: RuleInput): Promise<RuleActionResult> {
 }
 
 export async function updateRule(id: string, input: RuleInput): Promise<RuleActionResult> {
-  if (!(await getCurrentUser())) return { ok: false, error: "Sign in to manage the rulebook." }
+  const auth = await authorize("write_books")
+  if (!auth.ok) return { ok: false, error: auth.error }
   const problem = validate(input)
   if (problem) return { ok: false, error: problem }
 
-  const existing = await prisma.rule.findUnique({ where: { id }, select: { id: true } })
+  const existing = await prisma.rule.findFirst({
+    where: { id, orgId: auth.context.org.id },
+    select: { id: true },
+  })
   if (!existing) return { ok: false, error: "This rule no longer exists." }
 
   try {
@@ -123,10 +138,11 @@ export async function updateRule(id: string, input: RuleInput): Promise<RuleActi
 }
 
 export async function deleteRule(id: string): Promise<RuleActionResult> {
-  if (!(await getCurrentUser())) return { ok: false, error: "Sign in to manage the rulebook." }
+  const auth = await authorize("delete_data")
+  if (!auth.ok) return { ok: false, error: auth.error }
 
-  const rule = await prisma.rule.findUnique({
-    where: { id },
+  const rule = await prisma.rule.findFirst({
+    where: { id, orgId: auth.context.org.id },
     include: { _count: { select: { compliance: true } } },
   })
   if (!rule) return { ok: false, error: "This rule no longer exists." }
@@ -134,7 +150,9 @@ export async function deleteRule(id: string): Promise<RuleActionResult> {
   // Findings are audit evidence; removing the rule removes them too. The UI
   // asks for confirmation with the exact count before this runs.
   await prisma.$transaction([
-    prisma.complianceResult.deleteMany({ where: { ruleId: id } }),
+    prisma.complianceResult.deleteMany({
+      where: { ruleId: id, orgId: auth.context.org.id },
+    }),
     prisma.rule.delete({ where: { id } }),
   ])
 

@@ -23,7 +23,7 @@ for (const item of items) {
     const direct = await prisma.matchResult.findUnique({ where: { id: item.refId } })
     if (direct) continue
 
-    const invoice = await prisma.invoice.findUnique({
+    const invoice = await prisma.invoice.findFirst({
       where: { number: item.refId },
       include: { matchResults: { where: { engine: "agent" } } },
     })
@@ -48,7 +48,7 @@ for (const item of items) {
     const direct = await prisma.policyDocument.findUnique({ where: { id: item.refId } })
     if (direct) continue
 
-    const document = await prisma.policyDocument.findUnique({ where: { title: item.refId } })
+    const document = await prisma.policyDocument.findFirst({ where: { title: item.refId } })
     if (!document) {
       unresolved++
       console.log(`unresolved compliance item ${item.id}: ${item.refId}`)

@@ -2,9 +2,14 @@ import { expect, test } from "@playwright/test"
 import fs from "node:fs"
 import path from "node:path"
 
-import { prisma, qaSuffix, cleanupQaRules, disconnectDb } from "../helpers/db"
+import { prisma, qaSuffix, cleanupQaRules, disconnectDb, getDefaultOrgId } from "../helpers/db"
 
 const suffix = qaSuffix()
+let orgId: string
+
+test.beforeAll(async () => {
+  orgId = await getDefaultOrgId()
+})
 
 test.afterAll(async () => {
   await cleanupQaRules()
@@ -19,6 +24,7 @@ test.describe("security & data exposure", () => {
     const payload = `<img src=x onerror="window.__xss=1">`
     await prisma.rule.create({
       data: {
+        orgId,
         code,
         category: "legal",
         description: payload,
@@ -43,7 +49,7 @@ test.describe("security & data exposure", () => {
     page,
   }) => {
     const invoice = await prisma.invoice.findFirst({
-      where: { imagePath: { startsWith: "/api/files/uploads/" } },
+      where: { orgId, imagePath: { startsWith: "/api/files/uploads/" } },
       select: { imagePath: true },
     })
     expect(invoice?.imagePath).toBeTruthy()

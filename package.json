@@ -17,6 +17,7 @@
     "db:studio": "prisma studio",
     "postinstall": "node scripts/copy-pdf-worker.mjs",
     "eval": "tsx scripts/eval.ts",
+    "test:unit": "tsx tests/unit/run.ts",
     "test:e2e": "playwright test"
   },
   "dependencies": {

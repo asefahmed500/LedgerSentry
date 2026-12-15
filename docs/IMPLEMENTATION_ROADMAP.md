@@ -5,6 +5,17 @@ verified by the Playwright suite or a targeted command; see `docs/QA_REPORT.md`.
 
 ## Completed
 
+### 0. SaaS tenancy + double-entry accounting (increment 2)
+- Organization/Membership tenancy on every business record, active-workspace cookie, 4 roles
+  enforced server-side, workspace switcher and team management.
+- Immutable double-entry journal, chart of accounts, reversal, closed books, integer-cent balance
+  enforcement, idempotent business events.
+- Trial balance, P&L, balance sheet, general ledger.
+- Auto-posting from invoice issuance and approved payment matches.
+- Public landing page stopped reading tenant data; file access checks owning workspace.
+- Verified: 17 unit checks, 79/79 non-AI E2E, compliance AI path, build/eval.
+- Remaining Tally parity tracked in `docs/TALLY_GAP_ANALYSIS.md`.
+
 ### 1. Test infrastructure
 - Playwright 1.66 + Chromium added; headed Chromium by default (`QA_HEADLESS=1` for CI).
 - `playwright.config.ts` with trace/video/screenshot on failure, HTML + JSON reporters.
@@ -48,6 +59,14 @@ verified by the Playwright suite or a targeted command; see `docs/QA_REPORT.md`.
 - `npm run build`, `typecheck`, `lint` and `npm run eval` all pass.
 
 ## Next (prioritized)
+
+### P0.5 — close the accounting product gaps
+1. Voucher-type workflows (sales, purchase, receipt, payment, contra, credit/debit note).
+2. Bill-wise allocation + receivables/payables ageing.
+3. Bank statement import and bank reconciliation.
+4. Opening balances and CSV/Excel (then Tally XML) import.
+5. Comparative periods, day book, cash-flow and ratio reports.
+6. Printing / PDF vouchers and statements.
 
 ### P1 — scale the workspace
 1. **Server-side pagination/search/saved views** for reconciliation, compliance, reports and

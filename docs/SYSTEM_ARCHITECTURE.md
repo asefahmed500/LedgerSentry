@@ -38,7 +38,12 @@ app/                          Next.js App Router
 proxy.ts                      Next 16 proxy (middleware): JWT session gate
 lib/
   auth.ts                     JWT (jose), bcrypt, session cookie
+  org.ts                      tenant resolution, roles/capabilities, page + API guards
   db.ts                       Prisma singleton with pg driver adapter
+  accounting/
+    accounts.ts               default chart of accounts, normal balances, seeding
+    ledger.ts                 balanced posting, reversal, trial balance, P&L, balance sheet, GL
+    posting.ts                business events → journal entries (invoice issued, payment received)
   review.ts                   review-decision business service
   vendor-alias.ts             alias registry (learn / resolve / same-vendor)
   storage.ts                  private upload storage helpers
@@ -56,23 +61,32 @@ tests/                        Playwright E2E suite
 
 ## Data model
 
-12 Prisma models:
+17 Prisma models (12 original + `Organization`, `Membership`, `Account`, `JournalEntry`,
+`JournalLine`):
 
-- `User` (reviewer accounts)
+- `User` (accounts, global)
+- `Organization` (tenant) → `Membership`, and every business record below
+- `Membership` (user × org × role: owner/admin/accountant/viewer)
 - `Invoice` → `MatchResult[]`, optional `PolicyDocument` link
 - `Transaction` (synthetic payment feed) → `MatchResult[]`
 - `MatchResult` (per invoice + engine, with human review fields)
 - `Rule` (procurement rulebook) → `ComplianceResult[]`
-- `PolicyDocument` (PO/contract, unique title) → `ComplianceResult[]`, `Invoice[]`
+- `PolicyDocument` (PO/contract, unique title per org) → `ComplianceResult[]`, `Invoice[]`
 - `ComplianceResult` (per document + rule + engine, with human review fields)
 - `ReviewItem` (human queue, references a match result or document id)
 - `AgentRun` → `AgentStep[]` (the audit trail / trajectory)
-- `EvalResult` (baseline vs agent metrics)
-- `VendorAlias` (confirmed payer-name → vendor identity)
+- `EvalResult` (baseline vs agent metrics per workspace)
+- `VendorAlias` (confirmed payer-name → vendor identity, per workspace)
+- `Account` (chart of accounts, unique code per org)
+- `JournalEntry` (immutable voucher, source + sourceRef idempotency, reversal link)
+- `JournalLine` (debit/credit per account)
 
-Key integrity constraints: unique invoice number, unique transaction reference, unique PO title,
-unique rule code, unique `(invoiceId, engine)`, unique `(documentId, ruleId, engine)`, and
-`onDelete: Cascade` from documents/rules to findings and invoices to match results.
+Key integrity constraints: unique invoice number per org, unique transaction reference per org,
+unique PO title per org, unique rule code per org, unique alias per org, unique
+`(invoiceId, engine)`, unique `(documentId, ruleId, engine)`, unique
+`(orgId, source, sourceRef)` on journal entries, one reversal per entry, and `onDelete: Cascade`
+from organizations to their data, documents/rules to findings, invoices to match results and
+journal entries to lines.
 
 ## Request flows
 
@@ -138,10 +152,40 @@ Approve/Reject (server action)
   → revalidate dashboard/review/reports/reconciliation/compliance
 ```
 
+### Tenant resolution
+```
+Request → proxy.ts (JWT only) → page / route / server action
+  → getOrgContext():
+      cookie ls_org → Membership(orgId, userId) must exist
+      else first membership by createdAt
+  → requireOrg(capability) for pages (redirect)
+  → requireApiOrg(capability) for routes (401/403)
+  → every query filters orgId = context.org.id
+```
+
+### Accounting posting
+```
+Invoice upload ──┐
+                 ├─ prisma.$transaction:
+Payment approval ┘   create/update business record
+                     → postJournalEntry():
+                         validate ≥2 lines, one side per line,
+                         Σdebit = Σcredit (integer cents),
+                         accounts ∈ same org, not archived,
+                         date > booksLockedThrough,
+                         (orgId, source, sourceRef) idempotent
+                     → JournalEntry + JournalLine[]
+Reports ← groupBy(accountId) over lines in [from, to] → trial balance → P&L / balance sheet / GL
+Reversal → opposite entry in the open period; original marked reversed
+```
+
 ## Trust boundaries
 
 - **Browser → Next.js:** session cookie; all protected paths gated in `proxy.ts` *and* re-checked in
   each route/action that mutates data.
+- **Tenant boundary:** authorization is per organization membership, not just "signed in". Every
+  business query is filtered by the active organization, and private files are checked against the
+  owning records. A valid session from workspace B gets 404 for workspace A's data.
 - **Next.js → PostgreSQL:** trusted local network; Prisma parameterizes all queries.
 - **Next.js → Z.AI:** document text and tool outputs leave the machine when an agent or vision OCR
   runs. This is an external data-processing boundary: no uploaded file should be sent to the model

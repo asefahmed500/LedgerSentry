@@ -13,9 +13,11 @@ export function baselineRuleDecision(
   return { status: "violation", matchedKeyword: null }
 }
 
-export async function runBaselineCompliance(documentId: string) {
-  const doc = await prisma.policyDocument.findUniqueOrThrow({ where: { id: documentId } })
-  const rules = await prisma.rule.findMany()
+export async function runBaselineCompliance(documentId: string, orgId: string) {
+  const doc = await prisma.policyDocument.findFirstOrThrow({
+    where: { id: documentId, orgId },
+  })
+  const rules = await prisma.rule.findMany({ where: { orgId } })
 
   for (const rule of rules) {
     const decision = baselineRuleDecision(rule, doc.text)
@@ -31,6 +33,7 @@ export async function runBaselineCompliance(documentId: string) {
         },
       },
       create: {
+        orgId,
         documentId: doc.id,
         ruleId: rule.id,
         status: decision.status,
@@ -47,15 +50,15 @@ export async function runBaselineCompliance(documentId: string) {
   }
 
   return prisma.complianceResult.findMany({
-    where: { documentId: doc.id, engine: "baseline" },
+    where: { documentId: doc.id, orgId, engine: "baseline" },
     include: { rule: true },
   })
 }
 
-export async function runBaselineComplianceAll() {
-  const docs = await prisma.policyDocument.findMany({ select: { id: true } })
+export async function runBaselineComplianceAll(orgId: string) {
+  const docs = await prisma.policyDocument.findMany({ where: { orgId }, select: { id: true } })
   for (const doc of docs) {
-    await runBaselineCompliance(doc.id)
+    await runBaselineCompliance(doc.id, orgId)
   }
   return docs.length
 }

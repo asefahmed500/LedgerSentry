@@ -8,11 +8,14 @@ import { UploadPolicyForm } from "@/components/dashboard/uploads/upload-policy-f
 import { Button } from "@/components/ui/button"
 import { ArrowRightIcon, Link2Icon } from "lucide-react"
 import { prisma } from "@/lib/db"
+import { requireOrg } from "@/lib/org"
 
 export const dynamic = "force-dynamic"
 
 export default async function UploadsPage() {
+  const { org } = await requireOrg("write_books")
   const poDocs = await prisma.policyDocument.findMany({
+    where: { orgId: org.id },
     select: { id: true, title: true, vendor: true },
     orderBy: { createdAt: "desc" },
     take: 100,

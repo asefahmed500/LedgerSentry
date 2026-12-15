@@ -1,6 +1,6 @@
 import type { ReactNode } from "react"
 
-import { getCurrentUser } from "@/lib/auth"
+import { requireOrg } from "@/lib/org"
 import { agentModelId } from "@/lib/agent/zhipu"
 import { AppSidebar } from "@/components/dashboard/app-sidebar"
 import { Badge } from "@/components/ui/badge"
@@ -16,11 +16,11 @@ export default async function DashboardLayout({
 }: {
   children: ReactNode
 }) {
-  const user = await getCurrentUser()
+  const { user, org, role } = await requireOrg()
 
   return (
     <SidebarProvider>
-      <AppSidebar user={user} model={agentModelId()} />
+      <AppSidebar user={user} model={agentModelId()} org={{ name: org.name, role }} />
       <SidebarInset>
         <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
           <SidebarTrigger />

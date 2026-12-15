@@ -45,9 +45,9 @@ test.describe("responsive layout", () => {
       await expect(overlay).toBeVisible({ timeout: 2500 })
     }).toPass()
     for (const label of ["Overview", "Uploads", "Policies", "Reconciliation", "Compliance", "Reports", "Review queue", "Trajectories", "Metrics"]) {
-      await expect(overlay.getByRole("link", { name: label })).toBeVisible()
+      await expect(overlay.getByRole("link", { name: label, exact: true })).toBeVisible()
     }
-    await overlay.getByRole("link", { name: "Policies" }).click()
+    await overlay.getByRole("link", { name: "Policies", exact: true }).click()
     await expect(page).toHaveURL(/\/dashboard\/policies$/)
   })
 })

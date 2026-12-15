@@ -34,11 +34,14 @@ export function baselineMatchDecision(
 
 export async function runBaselineReconciliation(
   invoiceId: string,
+  orgId: string,
   aliasIndex?: AliasIndex,
 ) {
-  const invoice = await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId } })
-  const transactions = await prisma.transaction.findMany()
-  const aliases = aliasIndex ?? (await loadVendorAliasIndex())
+  const invoice = await prisma.invoice.findFirstOrThrow({
+    where: { id: invoiceId, orgId },
+  })
+  const transactions = await prisma.transaction.findMany({ where: { orgId } })
+  const aliases = aliasIndex ?? (await loadVendorAliasIndex(orgId))
 
   const decision = baselineMatchDecision(
     {
@@ -58,6 +61,7 @@ export async function runBaselineReconciliation(
   return prisma.matchResult.upsert({
     where: { invoiceId_engine: { invoiceId: invoice.id, engine: "baseline" } },
     create: {
+      orgId,
       invoiceId: invoice.id,
       transactionId: decision.transactionId,
       status: decision.status,
@@ -80,11 +84,11 @@ export async function runBaselineReconciliation(
   })
 }
 
-export async function runBaselineReconciliationAll() {
-  const invoices = await prisma.invoice.findMany({ select: { id: true } })
-  const aliasIndex = await loadVendorAliasIndex()
+export async function runBaselineReconciliationAll(orgId: string) {
+  const invoices = await prisma.invoice.findMany({ where: { orgId }, select: { id: true } })
+  const aliasIndex = await loadVendorAliasIndex(orgId)
   for (const inv of invoices) {
-    await runBaselineReconciliation(inv.id, aliasIndex)
+    await runBaselineReconciliation(inv.id, orgId, aliasIndex)
   }
   return invoices.length
 }

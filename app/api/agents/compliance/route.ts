@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 
-import { getCurrentUser } from "@/lib/auth"
 import { prisma } from "@/lib/db"
+import { requireApiOrg } from "@/lib/org"
 import { errorMessage, log } from "@/lib/logger"
 import { rateLimit, tooManyRequests } from "@/lib/rate-limit"
 
@@ -13,12 +13,11 @@ const STALE_RUN_MS = 15 * 60 * 1000
 const MIN_TEXT_CHARS = 40
 
 export async function POST(request: Request) {
-  const user = await getCurrentUser()
-  if (!user) {
-    return NextResponse.json({ ok: false, error: "Sign in to continue." }, { status: 401 })
-  }
+  const auth = await requireApiOrg("write_books")
+  if ("response" in auth) return auth.response
+  const { context } = auth
 
-  const limit = rateLimit(`agent-compliance:${user.id}`, 15, 60_000)
+  const limit = rateLimit(`agent-compliance:${context.user.id}`, 15, 60_000)
   if (!limit.ok) return tooManyRequests(limit)
 
   let body: { documentId?: string }
@@ -32,8 +31,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: "documentId is required" }, { status: 400 })
   }
 
-  const document = await prisma.policyDocument.findUnique({
-    where: { id: body.documentId },
+  const document = await prisma.policyDocument.findFirst({
+    where: { id: body.documentId, orgId: context.org.id },
     select: { id: true, text: true },
   })
   if (!document) {
@@ -52,6 +51,7 @@ export async function POST(request: Request) {
 
   const running = await prisma.agentRun.findFirst({
     where: {
+      orgId: context.org.id,
       kind: "compliance",
       inputRef: document.id,
       status: "running",
@@ -67,10 +67,11 @@ export async function POST(request: Request) {
   }
 
   try {
-    const output = await runComplianceAgent(document.id)
+    const output = await runComplianceAgent(document.id, context.org.id)
     return NextResponse.json({ ok: true, output })
   } catch (error) {
     log("error", "compliance_agent_failed", {
+      orgId: context.org.id,
       documentId: document.id,
       error: errorMessage(error),
     })

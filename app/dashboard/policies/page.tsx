@@ -1,5 +1,6 @@
 import { Badge } from "@/components/ui/badge"
 import { prisma } from "@/lib/db"
+import { requireOrg, can } from "@/lib/org"
 import { PageHeader } from "@/components/dashboard/page-header"
 import {
   DeleteRuleButton,
@@ -32,7 +33,9 @@ const severityVariant = {
 } as const
 
 export default async function PoliciesPage() {
+  const { org, role } = await requireOrg()
   const rules = await prisma.rule.findMany({
+    where: { orgId: org.id },
     orderBy: { code: "asc" },
     include: { _count: { select: { compliance: true } } },
   })
@@ -42,7 +45,13 @@ export default async function PoliciesPage() {
       <PageHeader
         title="Policies"
         description="The procurement rulebook. The compliance agent judges every uploaded PO against these rules; the baseline checker uses the keywords."
-        actions={<CreateRuleDialog />}
+        actions={
+          can(role, "write_books") ? (
+            <CreateRuleDialog />
+          ) : (
+            <Badge variant="secondary">{role} · read only</Badge>
+          )
+        }
       />
       {rules.length === 0 ? (
         <Empty>
@@ -101,12 +110,14 @@ export default async function PoliciesPage() {
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-1">
-                      <EditRuleDialog rule={rule} />
-                      <DeleteRuleButton
-                        id={rule.id}
-                        code={rule.code}
-                        findings={rule._count.compliance}
-                      />
+                      {can(role, "write_books") ? <EditRuleDialog rule={rule} /> : null}
+                      {can(role, "delete_data") ? (
+                        <DeleteRuleButton
+                          id={rule.id}
+                          code={rule.code}
+                          findings={rule._count.compliance}
+                        />
+                      ) : null}
                     </div>
                   </TableCell>
                 </TableRow>

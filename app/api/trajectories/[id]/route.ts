@@ -1,20 +1,19 @@
 import { NextResponse } from "next/server"
 
-import { getCurrentUser } from "@/lib/auth"
+import { requireApiOrg } from "@/lib/org"
 import { prisma } from "@/lib/db"
 
 export async function GET(
   _request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const user = await getCurrentUser()
-  if (!user) {
-    return NextResponse.json({ ok: false, error: "Sign in to continue." }, { status: 401 })
-  }
+  const auth = await requireApiOrg("read")
+  if ("response" in auth) return auth.response
+  const { context } = auth
 
   const { id } = await params
-  const run = await prisma.agentRun.findUnique({
-    where: { id },
+  const run = await prisma.agentRun.findFirst({
+    where: { id, orgId: context.org.id },
     include: { steps: { orderBy: { index: "asc" } } },
   })
   if (!run) {

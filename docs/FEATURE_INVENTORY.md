@@ -81,8 +81,26 @@ the code appears to do. `E2E` names the Playwright spec that covers it.
 | Browser health (console errors, failed requests, hydration) | Verified | `browser-health.spec.ts` |
 | Trajectory JSON export | Verified | `workspace.spec.ts` |
 | PO PDF viewer rendering | Verified | `workspace.spec.ts` |
+| Multi-tenant workspaces, roles, books lock, workspace switcher | Verified | `tenancy.spec.ts`, `browser-health.spec.ts` |
+| Double-entry journal: post, report, reverse, refusals | Verified | `accounting.spec.ts`, `npm run test:unit` |
+| Trial balance / P&L / balance sheet / general ledger | Verified | `accounting.spec.ts`, `npm run test:unit` |
+| Auto-posting: invoice issued and approved payment | Verified | `uploads.spec.ts`, `review.spec.ts`, `npm run test:unit` |
+| Tenant isolation of files, trajectories and agent inputs | Verified | `tenancy.spec.ts` |
+| Viewer role is read-only (UI + API 403) | Verified | `tenancy.spec.ts` |
+| Landing page never reads tenant data | Verified | `landing.spec.ts`, code review |
 | Password reset, email verification | **Not implemented** | No email provider in the product |
-| Multi-role permissions / tenant isolation | **Not implemented (PRD scope)** | Single reviewer workspace |
+| Billing / subscription checkout | **Not implemented** | Plan field only; needs Stripe/Razorpay keys |
+| Inventory, GST/VAT filing, payroll, bill-wise ageing, printing, offline | **Not implemented** | See `TALLY_GAP_ANALYSIS.md` |
 | Server-side pagination / full-text search | **Not implemented** | Tables render full datasets |
 | Notifications (email/in-app) | **Not implemented** | — |
 | Background job queue for agent runs | **Not implemented** | Synchronous HTTP runs |
+
+## Increment 2 additions
+
+| Route | Purpose | Status | E2E |
+|---|---|---|---|
+| `/dashboard/accounting` | Books overview: profit, AR, cash, balance-sheet position, recent entries | Working | `browser-health.spec.ts` |
+| `/dashboard/accounting/journal` | Post balanced vouchers, inspect lines, reverse entries | Working | `accounting.spec.ts` |
+| `/dashboard/accounting/accounts` | Chart of accounts, create/archive with balance protection | Working | `browser-health.spec.ts` |
+| `/dashboard/accounting/reports` | Trial balance, P&L, balance sheet, general ledger with period filter | Working | `accounting.spec.ts` |
+| `/dashboard/settings` | Workspace rename, books lock, members and roles, workspace switch/create | Working | `browser-health.spec.ts`, `tenancy.spec.ts` |

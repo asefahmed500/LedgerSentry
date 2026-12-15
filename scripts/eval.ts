@@ -15,6 +15,10 @@ const prisma = new PrismaClient({
   adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }),
 })
 
+const org = await prisma.organization.findFirst({ where: { slug: "default" } })
+if (!org) throw new Error("Default workspace not found. Run the migrations first.")
+const orgId = org.id
+
 const WITH_AGENT =
   process.argv.includes("--with-agent") || process.env.RUN_AGENT_EVAL === "1"
 const FORCE = process.argv.includes("--force")
@@ -152,19 +156,20 @@ export function scoreCompliance(
 async function evalReconciliation() {
   console.log("\n=== Reconciliation eval ===")
   console.log("Running baseline matcher over all invoices...")
-  const baselineCount = await runBaselineReconciliationAll()
+  const baselineCount = await runBaselineReconciliationAll(orgId)
   console.log(`Baseline done: ${baselineCount} invoices`)
 
   let agentRan = false
   if (WITH_AGENT) {
     const invoices = await prisma.invoice.findMany({
+      where: { orgId },
       select: { id: true, number: true },
       orderBy: { number: "asc" },
     })
     const done = new Set(
       (
         await prisma.matchResult.findMany({
-          where: { engine: "agent" },
+          where: { orgId, engine: "agent" },
           select: { invoiceId: true },
         })
       ).map((m) => m.invoiceId),
@@ -177,7 +182,7 @@ async function evalReconciliation() {
     let doneCount = 0
     await mapPool(todo, CONCURRENCY, async (inv) => {
       try {
-        await withRetry(() => runReconciliationAgent(inv.id))
+        await withRetry(() => runReconciliationAgent(inv.id, orgId))
         agentRan = true
       } catch (e) {
         console.error(`  agent failed for ${inv.number}:`, e instanceof Error ? e.message : e)
@@ -196,7 +201,7 @@ async function evalReconciliation() {
   let scopeIds: Set<string> | null = null
   if (WITH_AGENT && agentRan) {
     const agentResults = await prisma.matchResult.findMany({
-      where: { engine: "agent" },
+      where: { orgId, engine: "agent" },
       select: { invoiceId: true },
     })
     scopeIds = new Set(agentResults.map((r) => r.invoiceId))
@@ -204,20 +209,25 @@ async function evalReconciliation() {
   }
 
   const invoices = await prisma.invoice.findMany({
+    where: { orgId, ...(scopeIds ? { id: { in: [...scopeIds] } } : {}) },
     select: { id: true, expectedMatch: true },
-    ...(scopeIds ? { where: { id: { in: [...scopeIds] } } } : {}),
   })
   const expected = new Map(invoices.map((i) => [i.id, i.expectedMatch]))
 
   for (const engine of ["baseline", "agent"] as const) {
     const results = await prisma.matchResult.findMany({
-      where: { engine, ...(scopeIds ? { invoiceId: { in: [...scopeIds] } } : {}) },
+      where: { orgId, engine, ...(scopeIds ? { invoiceId: { in: [...scopeIds] } } : {}) },
       select: { invoiceId: true, status: true },
     })
     if (results.length === 0) continue
     const metrics = scoreReconciliation(results, expected)
     await prisma.evalResult.create({
-      data: { engine, task: "reconciliation", metrics: metrics as unknown as Prisma.InputJsonValue },
+      data: {
+        orgId,
+        engine,
+        task: "reconciliation",
+        metrics: metrics as unknown as Prisma.InputJsonValue,
+      },
     })
     console.log(
       `\n${engine.toUpperCase()} reconciliation — accuracy ${metrics.accuracy}% | FP rate ${metrics.falsePositiveRate}% | partial handling ${engine === "baseline" ? "N/A" : metrics.partialHandling + "%"} (correct ${metrics.counts.correct}/${metrics.counts.total})`,
@@ -229,19 +239,20 @@ async function evalReconciliation() {
 async function evalCompliance() {
   console.log("\n=== Compliance eval ===")
   console.log("Running baseline checker over all documents...")
-  const baselineCount = await runBaselineComplianceAll()
+  const baselineCount = await runBaselineComplianceAll(orgId)
   console.log(`Baseline done: ${baselineCount} documents`)
 
   let agentRan = false
   if (WITH_AGENT) {
     const docs = await prisma.policyDocument.findMany({
+      where: { orgId },
       select: { id: true, title: true },
       orderBy: { title: "asc" },
     })
     const done = new Set(
       (
         await prisma.complianceResult.findMany({
-          where: { engine: "agent" },
+          where: { orgId, engine: "agent" },
           select: { documentId: true },
         })
       ).map((c) => c.documentId),
@@ -252,7 +263,7 @@ async function evalCompliance() {
     let doneCount = 0
     await mapPool(todo, CONCURRENCY, async (d) => {
       try {
-        await withRetry(() => runComplianceAgent(d.id))
+        await withRetry(() => runComplianceAgent(d.id, orgId))
         agentRan = true
       } catch (e) {
         console.error(`  agent failed for ${d.title}:`, e instanceof Error ? e.message : e)
@@ -267,7 +278,7 @@ async function evalCompliance() {
   let scopeIds: Set<string> | null = null
   if (WITH_AGENT && agentRan) {
     const agentResults = await prisma.complianceResult.findMany({
-      where: { engine: "agent" },
+      where: { orgId, engine: "agent" },
       select: { documentId: true },
     })
     scopeIds = new Set(agentResults.map((r) => r.documentId))
@@ -275,16 +286,16 @@ async function evalCompliance() {
   }
 
   const docs = await prisma.policyDocument.findMany({
+    where: { orgId, ...(scopeIds ? { id: { in: [...scopeIds] } } : {}) },
     select: { id: true, expectedViolations: true },
-    ...(scopeIds ? { where: { id: { in: [...scopeIds] } } } : {}),
   })
   const expected = new Map(docs.map((d) => [d.id, d.expectedViolations]))
-  const rules = await prisma.rule.findMany({ select: { id: true, code: true } })
+  const rules = await prisma.rule.findMany({ where: { orgId }, select: { id: true, code: true } })
   const ruleCode = new Map(rules.map((r) => [r.id, r.code]))
 
   for (const engine of ["baseline", "agent"] as const) {
     const results = await prisma.complianceResult.findMany({
-      where: { engine, ...(scopeIds ? { documentId: { in: [...scopeIds] } } : {}) },
+      where: { orgId, engine, ...(scopeIds ? { documentId: { in: [...scopeIds] } } : {}) },
       select: { documentId: true, ruleId: true, status: true },
     })
     if (results.length === 0) continue
@@ -297,7 +308,12 @@ async function evalCompliance() {
       expected,
     )
     await prisma.evalResult.create({
-      data: { engine, task: "compliance", metrics: metrics as unknown as Prisma.InputJsonValue },
+      data: {
+        orgId,
+        engine,
+        task: "compliance",
+        metrics: metrics as unknown as Prisma.InputJsonValue,
+      },
     })
     console.log(
       `\n${engine.toUpperCase()} compliance — precision ${metrics.precision}% | recall ${metrics.recall}% (flagged ${metrics.counts.flaggedViolations}, correct ${metrics.counts.correctViolations}/${metrics.counts.trueViolations} true violations)`,

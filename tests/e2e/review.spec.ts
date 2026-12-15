@@ -1,8 +1,9 @@
 import { expect, test } from "@playwright/test"
 
-import { disconnectDb, prisma, qaSuffix } from "../helpers/db"
+import { disconnectDb, getDefaultOrgId, prisma, qaSuffix } from "../helpers/db"
 
 const suffix = qaSuffix()
+let orgId: string
 
 interface Cleanup {
   reviewIds: string[]
@@ -27,6 +28,7 @@ const cleanup: Cleanup = {
 async function seedReconciliation(tag: string, opts?: { legacyRef?: boolean }) {
   const invoice = await prisma.invoice.create({
     data: {
+      orgId,
       number: `QA-INV-${tag}-${suffix}`,
       vendor: `QA Vendor ${tag} Ltd`,
       vendorClean: `qa vendor ${tag} ltd`,
@@ -37,6 +39,7 @@ async function seedReconciliation(tag: string, opts?: { legacyRef?: boolean }) {
   })
   const transaction = await prisma.transaction.create({
     data: {
+      orgId,
       reference: `QA-TXN-${tag}-${suffix}`,
       payer: `QA Vendor ${tag} Trading`,
       amount: 5000,
@@ -45,6 +48,7 @@ async function seedReconciliation(tag: string, opts?: { legacyRef?: boolean }) {
   })
   const match = await prisma.matchResult.create({
     data: {
+      orgId,
       invoiceId: invoice.id,
       transactionId: transaction.id,
       status: "matched",
@@ -56,6 +60,7 @@ async function seedReconciliation(tag: string, opts?: { legacyRef?: boolean }) {
   })
   const item = await prisma.reviewItem.create({
     data: {
+      orgId,
       kind: "reconciliation",
       refId: opts?.legacyRef ? invoice.number : match.id,
       reason: `QA confidence below threshold ${tag}`,
@@ -71,6 +76,7 @@ async function seedReconciliation(tag: string, opts?: { legacyRef?: boolean }) {
 async function seedCompliance(tag: string) {
   const rule = await prisma.rule.create({
     data: {
+      orgId,
       code: `QA-${tag}-${suffix}`,
       category: "payment_terms",
       description: "QA rule",
@@ -80,6 +86,7 @@ async function seedCompliance(tag: string) {
   })
   const document = await prisma.policyDocument.create({
     data: {
+      orgId,
       title: `QA-PO-${tag}-${suffix}`,
       vendor: `QA Policy Vendor ${tag}`,
       text: "QA document text long enough to be considered readable contract text.",
@@ -88,6 +95,7 @@ async function seedCompliance(tag: string) {
   })
   const result = await prisma.complianceResult.create({
     data: {
+      orgId,
       documentId: document.id,
       ruleId: rule.id,
       status: "ambiguous",
@@ -98,6 +106,7 @@ async function seedCompliance(tag: string) {
   })
   const item = await prisma.reviewItem.create({
     data: {
+      orgId,
       kind: "compliance",
       refId: document.id,
       reason: `QA ambiguous compliance ${tag}`,
@@ -110,8 +119,13 @@ async function seedCompliance(tag: string) {
 }
 
 test.describe("review queue decisions have business effects", () => {
+  test.beforeEach(async () => {
+    orgId = await getDefaultOrgId()
+  })
+
   test.afterEach(async () => {
     await prisma.reviewItem.deleteMany({ where: { id: { in: cleanup.reviewIds } } })
+    await prisma.journalEntry.deleteMany({ where: { sourceRef: { in: cleanup.matchIds } } })
     await prisma.matchResult.deleteMany({ where: { id: { in: cleanup.matchIds } } })
     await prisma.invoice.deleteMany({ where: { id: { in: cleanup.invoiceIds } } })
     await prisma.transaction.deleteMany({ where: { id: { in: cleanup.transactionIds } } })
@@ -146,8 +160,17 @@ test.describe("review queue decisions have business effects", () => {
       })
       .toBe("approved")
 
-    const alias = await prisma.vendorAlias.findUnique({ where: { alias: transaction.payer } })
+    const alias = await prisma.vendorAlias.findFirst({
+      where: { orgId, alias: transaction.payer },
+    })
     expect(alias?.vendor).toBe(invoice.vendor)
+
+    const posted = await prisma.journalEntry.findFirst({
+      where: { source: "payment", sourceRef: match.id },
+      include: { lines: true },
+    })
+    expect(posted).not.toBeNull()
+    expect(posted!.lines.length).toBe(2)
 
     await page.goto("/dashboard/review?status=approved")
     await expect(
@@ -176,7 +199,7 @@ test.describe("review queue decisions have business effects", () => {
     const row = await prisma.matchResult.findUnique({ where: { id: match.id } })
     expect(row?.reviewNote).toBe("Payer is a different legal entity")
     expect(
-      await prisma.vendorAlias.findFirst({ where: { vendor: invoice.vendor } }),
+      await prisma.vendorAlias.findFirst({ where: { orgId, vendor: invoice.vendor } }),
     ).toBeNull()
   })
 

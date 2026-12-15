@@ -117,6 +117,45 @@ vanish with its history, an alias-like match was displayed but never remembered.
 4. Destructive rulebook changes are **explicit, counted, confirmed and atomic**.
 5. Documents are **private records**, not public static files.
 
+## Increment 2 — SaaS tenancy, roles and double-entry books
+
+### Tenant and authorization rules
+
+| Rule | Where enforced |
+|---|---|
+| Every business record belongs to exactly one organization; queries always filter the active org | `lib/org.ts` + every page/route/service |
+| The active org is the `ls_org` cookie only if the user is a member, otherwise the first membership | `getOrgContext()` |
+| A user can belong to many workspaces; switching is validated against membership | `switchOrganization` |
+| Four roles: owner/admin (manage workspace, members, delete), accountant (books + review), viewer (read only) | `can()` in `lib/org.ts`, checked in actions and routes |
+| UI-only role hiding is never the boundary: every mutation re-checks the role server-side | actions/routes |
+| A workspace must always keep at least one owner | settings actions |
+| Only an owner can grant/revoke ownership | settings actions |
+| A session from another workspace cannot read a file, trajectory or agent input by id | file route, trajectory route, agent routes (404) |
+| Registration creates an isolated workspace + owner seat + chart of accounts | register route |
+
+### Accounting rules
+
+| Rule | Where enforced |
+|---|---|
+| A journal entry needs ≥2 lines, each with exactly one of debit/credit, non-negative, max 2 decimals | `postJournalEntry` |
+| Debits must equal credits to the cent; zero-value entries are refused | `postJournalEntry` |
+| Lines may only use accounts of the same workspace (and not archived ones) | `postJournalEntry` |
+| Entries dated on/before `booksLockedThrough` are refused | `postJournalEntry` |
+| Entries are immutable; corrections are reversals in the open period | `reverseJournalEntry` |
+| An entry can be reversed once; the original is marked `reversed` | unique `reversalOfId` + status check |
+| The same business event (`source`, `sourceRef`) posts once | unique constraint + idempotent lookup |
+| Invoice issued = Dr AR / Cr Revenue; approved payment = Dr Cash/Bank / Cr AR | `lib/accounting/posting.ts`, upload route, `lib/review.ts` |
+| A payment shared by several invoices is not auto-posted (would double count); the review effect says so | `lib/review.ts` |
+| Trial balance must have equal debit/credit totals; the balance sheet must satisfy assets = liabilities + equity + retained earnings | reports + unit checks |
+| Accounts with a non-zero balance cannot be archived | `setAccountArchived` |
+
+### State machines (increment)
+
+```
+JournalEntry: posted ──► reversed      (a linked reversal entry is created; no deletion/edit)
+Membership:   owner ◄──► admin ◄──► accountant ◄──► viewer   (role changes audited by re-querying the DB each request)
+```
+
 ## Known business-logic gaps (not silently changed)
 
 - No multi-role approval chain (PRD scope: single reviewer).

@@ -14,6 +14,15 @@ export const prisma = new PrismaClient({
 
 export const QA_PREFIX = "QA-"
 
+export async function getDefaultOrgId(): Promise<string> {
+  const org = await prisma.organization.findFirst({
+    where: { slug: "default" },
+    select: { id: true },
+  })
+  if (!org) throw new Error("Default workspace not found. Run `npm run db:seed` first.")
+  return org.id
+}
+
 export function qaSuffix() {
   return `${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`
 }
@@ -36,9 +45,14 @@ export async function cleanupQaInvoices() {
     select: { id: true, imagePath: true, matchResults: { select: { id: true } } },
   })
   const matchIds = invoices.flatMap((i) => i.matchResults.map((m) => m.id))
+  const invoiceIds = invoices.map((i) => i.id)
   if (matchIds.length) {
     await prisma.reviewItem.deleteMany({ where: { refId: { in: matchIds } } })
+    await prisma.journalEntry.deleteMany({ where: { sourceRef: { in: matchIds } } })
     await prisma.matchResult.deleteMany({ where: { id: { in: matchIds } } })
+  }
+  if (invoiceIds.length) {
+    await prisma.journalEntry.deleteMany({ where: { sourceRef: { in: invoiceIds } } })
   }
   await prisma.invoice.deleteMany({
     where: { number: { startsWith: QA_PREFIX } },

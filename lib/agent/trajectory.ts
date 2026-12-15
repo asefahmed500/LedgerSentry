@@ -12,9 +12,10 @@ export async function startRun(
   kind: "reconciliation" | "compliance",
   model: string,
   inputRef: string,
+  orgId: string,
 ): Promise<AgentRunModel> {
   const run = await prisma.agentRun.create({
-    data: { kind, model, inputRef },
+    data: { kind, model, inputRef, orgId },
     select: { id: true, kind: true, model: true, inputRef: true },
   })
   return run
@@ -64,9 +65,9 @@ export async function failRun(runId: string, error: string) {
   })
 }
 
-export async function getRunWithSteps(runId: string) {
-  return prisma.agentRun.findUnique({
-    where: { id: runId },
+export async function getRunWithSteps(runId: string, orgId?: string) {
+  return prisma.agentRun.findFirst({
+    where: { id: runId, ...(orgId ? { orgId } : {}) },
     include: { steps: { orderBy: { index: "asc" } } },
   })
 }

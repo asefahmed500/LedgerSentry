@@ -1,4 +1,7 @@
+import { randomBytes } from "node:crypto"
+
 import { NextResponse } from "next/server"
+import { Prisma } from "@/generated/client"
 
 import { prisma } from "@/lib/db"
 import {
@@ -6,6 +9,8 @@ import {
   hashPassword,
   setSessionCookie,
 } from "@/lib/auth"
+import { seedChartOfAccounts } from "@/lib/accounting/accounts"
+import { slugifyName } from "@/lib/org"
 import { clientIp, rateLimit, tooManyRequests } from "@/lib/rate-limit"
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -36,17 +41,40 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: "Password must be 8-128 characters" }, { status: 400 })
   }
 
-  const existing = await prisma.user.findUnique({ where: { email } })
-  if (existing) {
-    return NextResponse.json({ ok: false, error: "An account with this email already exists" }, { status: 409 })
+  const passwordHash = await hashPassword(password)
+
+  try {
+    const user = await prisma.$transaction(async (tx) => {
+      const created = await tx.user.create({
+        data: { name, email, passwordHash },
+        select: { id: true, name: true, email: true },
+      })
+
+      // A new account gets its own tenant, an owner seat and a ready ledger.
+      const org = await tx.organization.create({
+        data: {
+          name: `${name}'s workspace`,
+          slug: `${slugifyName(name)}-${randomBytes(3).toString("hex")}`,
+        },
+        select: { id: true },
+      })
+      await tx.membership.create({
+        data: { orgId: org.id, userId: created.id, role: "owner" },
+      })
+      await seedChartOfAccounts(tx, org.id)
+      return created
+    })
+
+    const token = await createSessionToken(user.id, user.email)
+    await setSessionCookie(token)
+    return NextResponse.json({ ok: true, user })
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      return NextResponse.json(
+        { ok: false, error: "An account with this email already exists" },
+        { status: 409 },
+      )
+    }
+    throw error
   }
-
-  const user = await prisma.user.create({
-    data: { name, email, passwordHash: await hashPassword(password) },
-    select: { id: true, name: true, email: true },
-  })
-
-  const token = await createSessionToken(user.id, user.email)
-  await setSessionCookie(token)
-  return NextResponse.json({ ok: true, user })
 }

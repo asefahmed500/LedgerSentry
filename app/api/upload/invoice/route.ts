@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server"
 import { Prisma } from "@/generated/client"
 
-import { getCurrentUser } from "@/lib/auth"
 import { prisma } from "@/lib/db"
+import { requireApiOrg } from "@/lib/org"
+import { postInvoiceIssued } from "@/lib/accounting/posting"
 import { detectImage } from "@/lib/file-signatures"
 import { normalizeEntityName } from "@/lib/fuzzy"
 import { errorMessage, log } from "@/lib/logger"
-import { clientIp, rateLimit, tooManyRequests } from "@/lib/rate-limit"
+import { rateLimit, tooManyRequests } from "@/lib/rate-limit"
 import { removeUpload, saveUpload } from "@/lib/storage"
 
 const MAX_BYTES = 10 * 1024 * 1024
@@ -17,13 +18,13 @@ function bad(error: string, status = 400) {
 }
 
 export async function POST(request: Request) {
-  const limit = rateLimit(`upload-invoice:${clientIp(request)}`, 20, 60_000)
-  if (!limit.ok) return tooManyRequests(limit)
+  const auth = await requireApiOrg("write_books")
+  if ("response" in auth) return auth.response
+  const { context } = auth
+  const orgId = context.org.id
 
-  const user = await getCurrentUser()
-  if (!user) {
-    return bad("Sign in to upload documents", 401)
-  }
+  const limit = rateLimit(`upload-invoice:${context.user.id}`, 20, 60_000)
+  if (!limit.ok) return tooManyRequests(limit)
 
   let form: FormData
   try {
@@ -59,8 +60,8 @@ export async function POST(request: Request) {
 
   let poId: string | null = null
   if (poIdRaw) {
-    const po = await prisma.policyDocument.findUnique({
-      where: { id: poIdRaw },
+    const po = await prisma.policyDocument.findFirst({
+      where: { id: poIdRaw, orgId },
       select: { id: true },
     })
     if (!po) return bad("Linked PO not found", 404)
@@ -70,6 +71,7 @@ export async function POST(request: Request) {
   const saved = await saveUpload(buffer, image.ext)
 
   const base = {
+    orgId,
     vendor,
     vendorClean: normalizeEntityName(vendor),
     amount,
@@ -81,32 +83,48 @@ export async function POST(request: Request) {
     poId,
   }
 
+  async function createInvoice(number: string) {
+    return prisma.$transaction(async (tx) => {
+      const invoice = await tx.invoice.create({ data: { ...base, number } })
+      await postInvoiceIssued(tx, {
+        orgId,
+        invoiceId: invoice.id,
+        invoiceNumber: invoice.number,
+        issueDate: invoice.issueDate,
+        amount: invoice.amount.toString(),
+        postedBy: context.user.email,
+      })
+      return invoice
+    })
+  }
+
   if (rawNumber) {
-    const existing = await prisma.invoice.findUnique({ where: { number: rawNumber } })
+    const existing = await prisma.invoice.findUnique({
+      where: { orgId_number: { orgId, number: rawNumber } },
+    })
     if (existing) {
       await removeUpload(saved.name)
       return bad(`Invoice number ${rawNumber} already exists`, 409)
     }
     try {
-      const invoice = await prisma.invoice.create({
-        data: { ...base, number: rawNumber },
-      })
+      const invoice = await createInvoice(rawNumber)
       return NextResponse.json({ ok: true, invoice: { id: invoice.id, number: invoice.number } })
     } catch (error) {
       await removeUpload(saved.name)
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
         return bad(`Invoice number ${rawNumber} already exists`, 409)
       }
-      throw error
+      log("error", "invoice_upload_failed", { error: errorMessage(error) })
+      return bad("Could not save the invoice. Try again.", 500)
     }
   }
 
   // Auto-number: retry on the unique constraint instead of failing a race.
-  const count = await prisma.invoice.count()
+  const count = await prisma.invoice.count({ where: { orgId } })
   for (let attempt = 0; attempt < 5; attempt++) {
     const number = `INV-2026-${String(count + 1 + attempt).padStart(4, "0")}`
     try {
-      const invoice = await prisma.invoice.create({ data: { ...base, number } })
+      const invoice = await createInvoice(number)
       return NextResponse.json({ ok: true, invoice: { id: invoice.id, number: invoice.number } })
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {

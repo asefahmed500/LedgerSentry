@@ -13,6 +13,11 @@ const ROUTES = [
   "/dashboard/review",
   "/dashboard/trajectories",
   "/dashboard/metrics",
+  "/dashboard/accounting",
+  "/dashboard/accounting/journal",
+  "/dashboard/accounting/accounts",
+  "/dashboard/accounting/reports",
+  "/dashboard/settings",
 ]
 
 /**

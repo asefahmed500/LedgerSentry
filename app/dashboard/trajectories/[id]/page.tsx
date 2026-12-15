@@ -2,6 +2,7 @@ import { notFound } from "next/navigation"
 import { DownloadIcon } from "lucide-react"
 
 import { getRunWithSteps } from "@/lib/agent/trajectory"
+import { requireOrg } from "@/lib/org"
 import { formatDateTime } from "@/components/dashboard/format"
 import { PageHeader } from "@/components/dashboard/page-header"
 import { RunStatusBadge } from "@/components/dashboard/status-badge"
@@ -37,7 +38,8 @@ export default async function TrajectoryDetailPage({
   params: Promise<{ id: string }>
 }) {
   const { id } = await params
-  const run = await getRunWithSteps(id)
+  const { org } = await requireOrg()
+  const run = await getRunWithSteps(id, org.id)
   if (!run) notFound()
 
   const steps: TrajectoryStepView[] = run.steps.map((step) => ({

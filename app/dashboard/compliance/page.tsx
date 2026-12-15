@@ -1,6 +1,7 @@
 export const dynamic = "force-dynamic"
 
 import { prisma } from "@/lib/db"
+import { requireOrg } from "@/lib/org"
 import {
   ComplianceTable,
   type ComplianceRowData,
@@ -9,7 +10,9 @@ import { PageHeader } from "@/components/dashboard/page-header"
 import { RunBaselineButton } from "@/components/dashboard/run-baseline-button"
 
 export default async function CompliancePage() {
+  const { org } = await requireOrg()
   const documents = await prisma.policyDocument.findMany({
+    where: { orgId: org.id },
     orderBy: { title: "asc" },
     include: { results: { include: { rule: true } } },
   })

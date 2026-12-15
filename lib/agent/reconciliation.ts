@@ -64,10 +64,15 @@ export function normalizeReconciliationOutput(raw: unknown): ReconciliationOutpu
   }
 }
 
-export async function runReconciliationAgent(invoiceId: string): Promise<ReconciliationOutput> {
-  const invoice = await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId } })
-  const run = await startRun("reconciliation", agentModelId(), invoiceId)
-  const ctx: ToolContext = { runId: run.id, stepCounter: { value: 0 } }
+export async function runReconciliationAgent(
+  invoiceId: string,
+  orgId: string,
+): Promise<ReconciliationOutput> {
+  const invoice = await prisma.invoice.findFirstOrThrow({
+    where: { id: invoiceId, orgId },
+  })
+  const run = await startRun("reconciliation", agentModelId(), invoiceId, orgId)
+  const ctx: ToolContext = { runId: run.id, orgId, stepCounter: { value: 0 } }
 
   try {
     await logStep(run.id, ctx.stepCounter.value++, {
@@ -105,7 +110,14 @@ Scanned image: ${invoice.isScanned ? `yes (${invoice.imagePath})` : "no"}`,
     output.invoiceNumber = invoice.number
 
     const transaction = output.transactionReference
-      ? await prisma.transaction.findUnique({ where: { reference: output.transactionReference } })
+      ? await prisma.transaction.findUnique({
+          where: {
+            orgId_reference: {
+              orgId,
+              reference: output.transactionReference,
+            },
+          },
+        })
       : null
 
     // A claimed match with no verifiable payment cannot be auto-accepted.
@@ -120,6 +132,7 @@ Scanned image: ${invoice.isScanned ? `yes (${invoice.imagePath})` : "no"}`,
     const matchResult = await prisma.matchResult.upsert({
       where: { invoiceId_engine: { invoiceId: invoice.id, engine: "agent" } },
       create: {
+        orgId,
         invoiceId: invoice.id,
         transactionId: transaction?.id ?? null,
         status: output.status,
@@ -141,11 +154,17 @@ Scanned image: ${invoice.isScanned ? `yes (${invoice.imagePath})` : "no"}`,
 
     if (output.needsHumanReview) {
       const existing = await prisma.reviewItem.findFirst({
-        where: { kind: "reconciliation", refId: matchResult.id, status: "pending" },
+        where: {
+          orgId,
+          kind: "reconciliation",
+          refId: matchResult.id,
+          status: "pending",
+        },
       })
       if (!existing) {
         await prisma.reviewItem.create({
           data: {
+            orgId,
             kind: "reconciliation",
             refId: matchResult.id,
             reason: `Confidence ${output.confidence}% below threshold — ${output.explanation}`,

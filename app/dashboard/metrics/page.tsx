@@ -1,6 +1,7 @@
 export const dynamic = "force-dynamic"
 
 import { prisma } from "@/lib/db"
+import { requireOrg } from "@/lib/org"
 import type { EvalMetrics } from "@/lib/types"
 import { formatDate } from "@/components/dashboard/format"
 import { PageHeader } from "@/components/dashboard/page-header"
@@ -101,7 +102,9 @@ function MetricCell({
 }
 
 export default async function MetricsPage() {
+  const { org } = await requireOrg()
   const results = await prisma.evalResult.findMany({
+    where: { orgId: org.id },
     orderBy: { createdAt: "desc" },
     take: 12,
   })

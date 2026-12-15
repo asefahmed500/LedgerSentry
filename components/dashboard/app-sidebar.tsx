@@ -5,14 +5,19 @@ import { usePathname, useRouter } from "next/navigation"
 import {
   ArrowLeftRightIcon,
   BookMarkedIcon,
+  BookOpenIcon,
   ClipboardCheckIcon,
   FileBarChartIcon,
   GaugeIcon,
+  LandmarkIcon,
   LayoutDashboardIcon,
+  LineChartIcon,
   ListTreeIcon,
   LogOutIcon,
+  SettingsIcon,
   ShieldCheckIcon,
   UploadIcon,
+  WalletIcon,
 } from "lucide-react"
 
 import { Logo, LogoMark } from "@/components/logo"
@@ -37,7 +42,7 @@ type NavItem = {
   exact?: boolean
 }
 
-const items: NavItem[] = [
+const workspaceItems: NavItem[] = [
   { title: "Overview", href: "/dashboard", icon: LayoutDashboardIcon, exact: true },
   { title: "Uploads", href: "/dashboard/uploads", icon: UploadIcon },
   { title: "Policies", href: "/dashboard/policies", icon: BookMarkedIcon },
@@ -49,12 +54,60 @@ const items: NavItem[] = [
   { title: "Metrics", href: "/dashboard/metrics", icon: GaugeIcon },
 ]
 
+const accountingItems: NavItem[] = [
+  { title: "Accounting", href: "/dashboard/accounting", icon: LandmarkIcon, exact: true },
+  { title: "Journal", href: "/dashboard/accounting/journal", icon: BookOpenIcon },
+  { title: "Chart of accounts", href: "/dashboard/accounting/accounts", icon: WalletIcon },
+  { title: "Financial reports", href: "/dashboard/accounting/reports", icon: LineChartIcon },
+]
+
+const organizationItems: NavItem[] = [
+  { title: "Settings & team", href: "/dashboard/settings", icon: SettingsIcon },
+]
+
+function NavGroup({
+  label,
+  items,
+  pathname,
+}: {
+  label: string
+  items: NavItem[]
+  pathname: string
+}) {
+  return (
+    <SidebarGroup>
+      <SidebarGroupLabel>{label}</SidebarGroupLabel>
+      <SidebarGroupContent>
+        <SidebarMenu>
+          {items.map((item) => {
+            const active = item.exact ? pathname === item.href : pathname.startsWith(item.href)
+            return (
+              <SidebarMenuItem key={item.href}>
+                <SidebarMenuButton
+                  render={<Link href={item.href} />}
+                  isActive={active}
+                  tooltip={item.title}
+                >
+                  <item.icon />
+                  <span>{item.title}</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            )
+          })}
+        </SidebarMenu>
+      </SidebarGroupContent>
+    </SidebarGroup>
+  )
+}
+
 export function AppSidebar({
   user,
   model,
+  org,
 }: {
   user: { name: string; email: string } | null
   model: string
+  org: { name: string; role: string }
 }) {
   const pathname = usePathname()
   const router = useRouter()
@@ -86,35 +139,17 @@ export function AppSidebar({
         </div>
       </SidebarHeader>
       <SidebarContent>
-        <SidebarGroup>
-          <SidebarGroupLabel>Workspace</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              {items.map((item) => {
-                const active = item.exact
-                  ? pathname === item.href
-                  : pathname.startsWith(item.href)
-                return (
-                  <SidebarMenuItem key={item.href}>
-                    <SidebarMenuButton
-                      render={<Link href={item.href} />}
-                      isActive={active}
-                      tooltip={item.title}
-                    >
-                      <item.icon />
-                      <span>{item.title}</span>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                )
-              })}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
+        <NavGroup label="Workspace" items={workspaceItems} pathname={pathname} />
+        <NavGroup label="Accounting" items={accountingItems} pathname={pathname} />
+        <NavGroup label="Organization" items={organizationItems} pathname={pathname} />
       </SidebarContent>
       <SidebarFooter>
         <div className="flex flex-col gap-1 px-2 py-1 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-0">
           <p className="truncate text-xs font-medium group-data-[collapsible=icon]:hidden">
-            {user?.name || "Reviewer"}
+            {org.name}
+          </p>
+          <p className="truncate text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">
+            {user?.name || "Reviewer"} · {org.role}
           </p>
           <p className="truncate text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">
             Powered by {model}

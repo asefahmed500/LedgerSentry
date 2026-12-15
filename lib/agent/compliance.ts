@@ -74,8 +74,13 @@ export function normalizeComplianceOutput(raw: unknown): {
   }
 }
 
-export async function runComplianceAgent(documentId: string): Promise<ComplianceOutput> {
-  const doc = await prisma.policyDocument.findUniqueOrThrow({ where: { id: documentId } })
+export async function runComplianceAgent(
+  documentId: string,
+  orgId: string,
+): Promise<ComplianceOutput> {
+  const doc = await prisma.policyDocument.findFirstOrThrow({
+    where: { id: documentId, orgId },
+  })
 
   if (doc.text.trim().length < 40) {
     throw new Error(
@@ -83,8 +88,8 @@ export async function runComplianceAgent(documentId: string): Promise<Compliance
     )
   }
 
-  const run = await startRun("compliance", agentModelId(), documentId)
-  const ctx: ToolContext = { runId: run.id, stepCounter: { value: 0 } }
+  const run = await startRun("compliance", agentModelId(), documentId, orgId)
+  const ctx: ToolContext = { runId: run.id, orgId, stepCounter: { value: 0 } }
 
   try {
     await logStep(run.id, ctx.stepCounter.value++, {
@@ -128,7 +133,7 @@ ${doc.text}
       needsHumanReview: parsed.needsHumanReview,
     }
 
-    const rules = await prisma.rule.findMany()
+    const rules = await prisma.rule.findMany({ where: { orgId } })
     const ruleByCode = new Map(rules.map((r) => [r.code, r]))
     const outcomeByCode = new Map(output.outcomes.map((o) => [o.ruleCode, o]))
     const unknownCodes = [...outcomeByCode.keys()].filter((code) => !ruleByCode.has(code))
@@ -158,6 +163,7 @@ ${doc.text}
           },
         },
         create: {
+          orgId,
           documentId: doc.id,
           ruleId: rule.id,
           status: outcome.status,
@@ -192,11 +198,12 @@ ${doc.text}
 
     if (output.needsHumanReview) {
       const existing = await prisma.reviewItem.findFirst({
-        where: { kind: "compliance", refId: doc.id, status: "pending" },
+        where: { orgId, kind: "compliance", refId: doc.id, status: "pending" },
       })
       if (!existing) {
         await prisma.reviewItem.create({
           data: {
+            orgId,
             kind: "compliance",
             refId: doc.id,
             reason: `Ambiguous or low-confidence outcomes — ${output.summary}`,

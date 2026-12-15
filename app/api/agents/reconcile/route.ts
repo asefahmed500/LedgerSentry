@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 
-import { getCurrentUser } from "@/lib/auth"
 import { prisma } from "@/lib/db"
+import { requireApiOrg } from "@/lib/org"
 import { errorMessage, log } from "@/lib/logger"
 import { rateLimit, tooManyRequests } from "@/lib/rate-limit"
 
@@ -12,12 +12,11 @@ import { runReconciliationAgent } from "@/lib/agent/reconciliation"
 const STALE_RUN_MS = 15 * 60 * 1000
 
 export async function POST(request: Request) {
-  const user = await getCurrentUser()
-  if (!user) {
-    return NextResponse.json({ ok: false, error: "Sign in to continue." }, { status: 401 })
-  }
+  const auth = await requireApiOrg("write_books")
+  if ("response" in auth) return auth.response
+  const { context } = auth
 
-  const limit = rateLimit(`agent-reconcile:${user.id}`, 15, 60_000)
+  const limit = rateLimit(`agent-reconcile:${context.user.id}`, 15, 60_000)
   if (!limit.ok) return tooManyRequests(limit)
 
   let body: { invoiceId?: string }
@@ -31,8 +30,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: "invoiceId is required" }, { status: 400 })
   }
 
-  const invoice = await prisma.invoice.findUnique({
-    where: { id: body.invoiceId },
+  const invoice = await prisma.invoice.findFirst({
+    where: { id: body.invoiceId, orgId: context.org.id },
     select: { id: true },
   })
   if (!invoice) {
@@ -41,6 +40,7 @@ export async function POST(request: Request) {
 
   const running = await prisma.agentRun.findFirst({
     where: {
+      orgId: context.org.id,
       kind: "reconciliation",
       inputRef: invoice.id,
       status: "running",
@@ -56,10 +56,11 @@ export async function POST(request: Request) {
   }
 
   try {
-    const output = await runReconciliationAgent(invoice.id)
+    const output = await runReconciliationAgent(invoice.id, context.org.id)
     return NextResponse.json({ ok: true, output })
   } catch (error) {
     log("error", "reconciliation_agent_failed", {
+      orgId: context.org.id,
       invoiceId: invoice.id,
       error: errorMessage(error),
     })

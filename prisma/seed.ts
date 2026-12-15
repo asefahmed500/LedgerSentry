@@ -8,6 +8,8 @@ import { PrismaClient } from "../generated/client"
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib"
 import sharp from "sharp"
 
+import { seedChartOfAccounts } from "../lib/accounting/accounts"
+import { postInvoiceIssued } from "../lib/accounting/posting"
 import {
   AMBIGUOUS_CLAUSES,
   COMPLIANT_CLAUSES,
@@ -204,21 +206,35 @@ async function main() {
   await mkdir(SCANS_DIR, { recursive: true })
   await mkdir(POLICY_DIR, { recursive: true })
 
-  console.log("Clearing existing data...")
-  await prisma.evalResult.deleteMany()
-  await prisma.agentStep.deleteMany()
-  await prisma.agentRun.deleteMany()
-  await prisma.reviewItem.deleteMany()
-  await prisma.complianceResult.deleteMany()
-  await prisma.matchResult.deleteMany()
-  await prisma.invoice.deleteMany()
-  await prisma.transaction.deleteMany()
-  await prisma.policyDocument.deleteMany()
-  await prisma.rule.deleteMany()
+  const org = await prisma.organization.upsert({
+    where: { slug: "default" },
+    update: {},
+    create: {
+      id: "org_default_ledgersentry",
+      name: "LedgerSentry Workspace",
+      slug: "default",
+    },
+  })
+  const orgId = org.id
+  await prisma.$transaction((tx) => seedChartOfAccounts(tx, orgId))
+
+  console.log("Clearing existing workspace data...")
+  await prisma.agentStep.deleteMany({ where: { run: { orgId } } })
+  await prisma.agentRun.deleteMany({ where: { orgId } })
+  await prisma.reviewItem.deleteMany({ where: { orgId } })
+  await prisma.complianceResult.deleteMany({ where: { orgId } })
+  await prisma.matchResult.deleteMany({ where: { orgId } })
+  await prisma.invoice.deleteMany({ where: { orgId } })
+  await prisma.transaction.deleteMany({ where: { orgId } })
+  await prisma.policyDocument.deleteMany({ where: { orgId } })
+  await prisma.rule.deleteMany({ where: { orgId } })
+  await prisma.evalResult.deleteMany({ where: { orgId } })
+  await prisma.vendorAlias.deleteMany({ where: { orgId } })
+  await prisma.journalEntry.deleteMany({ where: { orgId } })
 
   console.log("Seeding rulebook...")
   await prisma.rule.createMany({
-    data: RULEBOOK.map((r) => ({ ...r })),
+    data: RULEBOOK.map((r) => ({ ...r, orgId })),
   })
 
   // ---- Invoices + transactions ----
@@ -452,10 +468,10 @@ async function main() {
 
   console.log(`Inserting ${invoices.length} invoices and ${transactions.length} transactions...`)
   await prisma.invoice.createMany({
-    data: invoices.map((i) => ({ ...i })),
+    data: invoices.map((i) => ({ ...i, orgId })),
   })
   await prisma.transaction.createMany({
-    data: transactions.map((t) => ({ ...t })),
+    data: transactions.map((t) => ({ ...t, orgId })),
   })
 
   // ---- Policy documents ----
@@ -505,6 +521,7 @@ async function main() {
 
     await prisma.policyDocument.create({
       data: {
+        orgId,
         title: po,
         vendor: plan.vendor,
         text: paragraphs.join("\n\n"),
@@ -512,6 +529,24 @@ async function main() {
         expectedViolations: plan.violations,
       },
     })
+  }
+
+  console.log("Opening the ledger for seeded invoices...")
+  const ledgerInvoices = await prisma.invoice.findMany({
+    where: { orgId },
+    select: { id: true, number: true, issueDate: true, amount: true },
+  })
+  for (const invoice of ledgerInvoices) {
+    await prisma.$transaction((tx) =>
+      postInvoiceIssued(tx, {
+        orgId,
+        invoiceId: invoice.id,
+        invoiceNumber: invoice.number,
+        issueDate: invoice.issueDate,
+        amount: invoice.amount.toString(),
+        postedBy: "seed",
+      }),
+    )
   }
 
   const counts = {

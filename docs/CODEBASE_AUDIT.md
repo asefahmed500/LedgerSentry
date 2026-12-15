@@ -54,6 +54,23 @@ workspace by product scope (see `prd.md`).
 
 ## Remaining weaknesses / deliberate scope
 
+### Increment 2 findings (SaaS/accounting pass)
+- The public landing hero rendered real tenant invoice numbers, vendor/payer names, a document title
+  and the pending-review count. → Replaced with labeled illustrative content; metrics strip reads
+  only the demo workspace.
+- Private uploaded files were readable by *any* signed-in user, not just the owning workspace. →
+  The file route now verifies the document belongs to the caller's organization.
+- There was no tenant or role model at all despite user accounts. → Organization/Membership with
+  four server-enforced roles and per-workspace uniqueness.
+- There were no books: reconciliation produced verdicts but no ledger, no statements, no audit-grade
+  accounting. → Double-entry journal, reports, reversal, closed books, auto-posting.
+- No account/ledger existed for the review decision's financial effect. → Approving a matched payment
+  now posts it, in the same transaction, and never double-posts.
+- Deletion of an organization can fail if its ledger has lines (account RESTRICT); offboarding must
+  remove ledger lines first. Documented in the unit test cleanup and production checklist.
+
+### Original scope notes
+
 - **Single reviewer role.** The PRD explicitly excludes multi-user roles. Users share one workspace;
   there is no tenant or per-user data isolation. Adding RBAC would require a product decision, not a
   silent change.

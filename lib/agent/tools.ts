@@ -14,6 +14,7 @@ import { logStep } from "@/lib/agent/trajectory"
 
 export interface ToolContext {
   runId: string
+  orgId: string
   stepCounter: { value: number }
 }
 
@@ -36,7 +37,7 @@ export function buildReconciliationTools(ctx: ToolContext) {
         invoiceId: z.string().describe("ID of the invoice to extract fields from"),
       }),
       execute: async ({ invoiceId }) => {
-        const result = await extractDocumentFields(invoiceId, "vision")
+        const result = await extractDocumentFields(invoiceId, "vision", ctx.orgId)
         await logTool(ctx, "extract_document_fields", { invoiceId }, result)
         return result
       },
@@ -51,7 +52,7 @@ export function buildReconciliationTools(ctx: ToolContext) {
       }),
       execute: async ({ name_a, name_b }) => {
         const result = fuzzyMatchVendor(name_a, name_b)
-        const aliasIndex = await loadVendorAliasIndex()
+        const aliasIndex = await loadVendorAliasIndex(ctx.orgId)
         const alias =
           resolveVendorAlias(aliasIndex, name_b) ?? resolveVendorAlias(aliasIndex, name_a)
         const enriched = {
@@ -79,7 +80,7 @@ export function buildReconciliationTools(ctx: ToolContext) {
         limit: z.number().optional().describe("Max rows to return (default 10)"),
       }),
       execute: async (filters) => {
-        const conditions: Prisma.TransactionWhereInput[] = []
+        const conditions: Prisma.TransactionWhereInput[] = [{ orgId: ctx.orgId }]
         if (filters.payerContains) {
           conditions.push({
             payer: { contains: filters.payerContains, mode: "insensitive" as const },
@@ -129,7 +130,7 @@ export function buildReconciliationTools(ctx: ToolContext) {
       }),
       execute: async ({ clauseType }) => {
         const rules = await prisma.rule.findMany({
-          where: clauseType ? { category: clauseType } : undefined,
+          where: { orgId: ctx.orgId, ...(clauseType ? { category: clauseType } : {}) },
         })
         const output = rules.map((r) => ({
           code: r.code,

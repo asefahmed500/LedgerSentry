@@ -237,10 +237,12 @@ export function ReviewCard({
   item,
   reconciliation,
   compliance,
+  canDecide = true,
 }: {
   item: ReviewCardItem
   reconciliation?: ReviewCardReconciliation | null
   compliance?: ReviewCardCompliance | null
+  canDecide?: boolean
 }) {
   const title =
     item.kind === "reconciliation"
@@ -274,7 +276,13 @@ export function ReviewCard({
       </CardContent>
       <CardFooter>
         {item.status === "pending" ? (
-          <ReviewActions itemId={item.id} />
+          canDecide ? (
+            <ReviewActions itemId={item.id} />
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              Waiting for a reviewer with decision rights.
+            </p>
+          )
         ) : (
           <div className="flex flex-col gap-1">
             <p className="flex items-center gap-1.5 text-xs text-muted-foreground">

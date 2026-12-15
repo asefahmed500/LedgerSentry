@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db"
+import { can, requireOrg } from "@/lib/org"
 import { PageHeader } from "@/components/dashboard/page-header"
 import {
   ReviewCard,
@@ -39,9 +40,11 @@ export default async function ReviewPage({
   const { status: statusParam } = await searchParams
   const status =
     statusParam === "approved" || statusParam === "rejected" ? statusParam : "pending"
+  const { org, role } = await requireOrg()
+  const orgId = org.id
 
   const items = await prisma.reviewItem.findMany({
-    where: { status },
+    where: { orgId, status },
     orderBy: { createdAt: "desc" },
   })
 
@@ -55,13 +58,13 @@ export default async function ReviewPage({
   const [matchResults, documents, legacyInvoices, legacyDocuments] = await Promise.all([
     reconciliationRefIds.length
       ? prisma.matchResult.findMany({
-          where: { id: { in: reconciliationRefIds } },
+          where: { orgId, id: { in: reconciliationRefIds } },
           include: { invoice: true, transaction: true },
         })
       : Promise.resolve([]),
     complianceRefIds.length
       ? prisma.policyDocument.findMany({
-          where: { id: { in: complianceRefIds } },
+          where: { orgId, id: { in: complianceRefIds } },
           include: { results: { where: { engine: "agent" }, include: { rule: true } } },
         })
       : Promise.resolve([]),
@@ -69,7 +72,7 @@ export default async function ReviewPage({
     // instead of the match-result id. Resolve them so the evidence still shows.
     reconciliationRefIds.length
       ? prisma.invoice.findMany({
-          where: { number: { in: reconciliationRefIds } },
+          where: { orgId, number: { in: reconciliationRefIds } },
           include: {
             matchResults: {
               where: { engine: "agent" },
@@ -80,7 +83,7 @@ export default async function ReviewPage({
       : Promise.resolve([]),
     complianceRefIds.length
       ? prisma.policyDocument.findMany({
-          where: { title: { in: complianceRefIds } },
+          where: { orgId, title: { in: complianceRefIds } },
           include: { results: { where: { engine: "agent" }, include: { rule: true } } },
         })
       : Promise.resolve([]),
@@ -186,6 +189,7 @@ export default async function ReviewPage({
                 item={itemData}
                 reconciliation={reconciliation}
                 compliance={compliance}
+                canDecide={can(role, "review")}
               />
             )
           })}

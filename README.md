@@ -136,6 +136,29 @@ npm run dev        # http://localhost:3000
 - `/dashboard/review` — human review queue (approve/reject with side-by-side evidence; decisions are written back to the match/findings and approved fuzzy matches teach the vendor-alias registry)
 - `/dashboard/trajectories` — full tool-call logs per agent run (JSON export button)
 - `/dashboard/metrics` — baseline vs agent comparison
+- `/dashboard/accounting` — books overview (profit, receivables, cash, balance-sheet position)
+- `/dashboard/accounting/journal` — double-entry journal: post balanced vouchers, reverse (never edit)
+- `/dashboard/accounting/accounts` — chart of accounts (archive protected by non-zero balances)
+- `/dashboard/accounting/reports` — trial balance, profit & loss, balance sheet, general ledger
+- `/dashboard/settings` — workspace, team roles, books lock, workspace switcher
+
+### SaaS & accounting model
+
+- Every business record belongs to an **Organization**; users join through **Membership** rows with
+  one of four roles: `owner`, `admin`, `accountant`, `viewer`. Roles are enforced in server actions
+  and route handlers, not just the UI.
+- A new registration creates its own isolated workspace with an owner seat and a ready chart of
+  accounts. Existing installations are adopted into a default workspace by the migration.
+- The **journal** is immutable and double-entry: each voucher needs at least two lines, exactly one
+  side per line, and debits must equal credits to the cent. Corrections are reversals. Closed books
+  refuse entries dated in a locked period.
+- Invoices and approved matched payments post to the ledger automatically (Dr AR / Cr Revenue,
+  then Dr Cash/Bank / Cr AR), with idempotent source references so a business event never posts
+  twice.
+- Uploaded documents are private: they are stored under `storage/uploads/` and served only to a
+  member of the owning workspace through `/api/files/uploads/[name]`.
+
+See `docs/TALLY_GAP_ANALYSIS.md` for an honest comparison against TallyPrime.
 
 Uploaded documents are private: they are stored under `storage/uploads/` (outside `public/`) and served only through the authenticated `/api/files/uploads/[name]` route.
 
@@ -149,7 +172,13 @@ npm run dev                       # in one terminal
 npm run test:e2e                  # visible/headed by default; QA_HEADLESS=1 for CI
 ```
 
-Coverage: authentication and session lifecycle, every dashboard route, rulebook CRUD with server-side validation, invoice/PO upload wizards, baseline runs, real agent runs (skipped automatically when `ZHIPU_API_KEY` is empty), review-queue business effects, API error contracts, security checks (XSS, private files, path traversal, open redirect, rate limiting), responsive layouts at 1440/1366/768/390, and browser-health checks (no console errors, failed requests or hydration mismatches). Reports land in `tests/reports/`, traces and videos in `test-results/`.
+Coverage: authentication and session lifecycle, every dashboard route, rulebook CRUD with server-side validation, invoice/PO upload wizards, baseline runs, real agent runs (skipped automatically when `ZHIPU_API_KEY` is empty), review-queue business effects, API error contracts, security checks (XSS, private files, path traversal, open redirect, rate limiting), responsive layouts at 1440/1366/768/390, and browser-health checks (no console errors, failed requests or hydration mismatches). It also covers the accounting ledger (post → report → reverse, unbalanced and closed-book refusals) and multi-tenant isolation (cross-workspace file/trajectory/agent access is 404; a viewer can read but not mutate). Reports land in `tests/reports/`, traces and videos in `test-results/`.
+
+Ledger, tenant and role invariants also run without a browser:
+
+```bash
+npm run test:unit     # 17 checks: balance rules, closed books, idempotency, reversal, alias, roles
+```
 
 ### Maintenance (existing installations)
 
@@ -183,5 +212,6 @@ Final measured values are stored in the `EvalResult` table and rendered at `/das
 ## Scope notes (deliberate no's)
 
 - No real bank/bKash/Nagad integrations — synthetic feed
-- No multi-user auth — single reviewer role (JWT-protected workspace)
-- Read/flag/recommend only — the agent never takes consequential action without human approval (challenge ground rule 4)
+- No inventory, GST filing, payroll, printing or offline mode yet — see `docs/TALLY_GAP_ANALYSIS.md`
+- No billing/subscription checkout yet; `Organization.plan` is the integration point
+- Read/flag/recommend only for the agent — it never takes a consequential action without human approval (challenge ground rule 4). Journal entries are posted by humans (or by deterministic posting of human-approved events), never by the agent.

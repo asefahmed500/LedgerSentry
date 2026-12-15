@@ -1,6 +1,7 @@
 export const dynamic = "force-dynamic"
 
 import { prisma } from "@/lib/db"
+import { requireOrg } from "@/lib/org"
 import { fuzzyMatchVendor } from "@/lib/fuzzy"
 import { loadVendorAliasIndex, resolveVendorAlias } from "@/lib/vendor-alias"
 import {
@@ -11,8 +12,11 @@ import { PageHeader } from "@/components/dashboard/page-header"
 import { RunBaselineButton } from "@/components/dashboard/run-baseline-button"
 
 export default async function ReconciliationPage() {
+  const { org } = await requireOrg()
+  const orgId = org.id
   const [invoices, aliasIndex] = await Promise.all([
     prisma.invoice.findMany({
+      where: { orgId },
       orderBy: { number: "asc" },
       include: {
         matchResults: { include: { transaction: true } },
@@ -21,7 +25,7 @@ export default async function ReconciliationPage() {
         },
       },
     }),
-    loadVendorAliasIndex(),
+    loadVendorAliasIndex(orgId),
   ])
 
   const rows: ReconciliationRow[] = invoices.map((invoice) => {

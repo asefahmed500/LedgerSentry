@@ -11,6 +11,7 @@ import {
 } from "lucide-react"
 
 import { prisma } from "@/lib/db"
+import { requireOrg } from "@/lib/org"
 import { formatBDT, formatDateTime } from "@/components/dashboard/format"
 import { PageHeader } from "@/components/dashboard/page-header"
 import {
@@ -47,16 +48,23 @@ function StatCard({ label, value }: { label: string; value: number }) {
   )
 }
 
-export default async function OverviewPage() {
+export default async function OverviewPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ denied?: string }>
+}) {
+  const { org, role } = await requireOrg()
+  const { denied } = await searchParams
+  const orgId = org.id
   const [invoiceCount, paymentCount, pendingReviews, runCount, runs, matchResults] =
     await Promise.all([
-      prisma.invoice.count(),
-      prisma.transaction.count(),
-      prisma.reviewItem.count({ where: { status: "pending" } }),
-      prisma.agentRun.count(),
-      prisma.agentRun.findMany({ orderBy: { startedAt: "desc" }, take: 6 }),
+      prisma.invoice.count({ where: { orgId } }),
+      prisma.transaction.count({ where: { orgId } }),
+      prisma.reviewItem.count({ where: { orgId, status: "pending" } }),
+      prisma.agentRun.count({ where: { orgId } }),
+      prisma.agentRun.findMany({ where: { orgId }, orderBy: { startedAt: "desc" }, take: 6 }),
       prisma.matchResult.findMany({
-        where: { engine: "agent" },
+        where: { orgId, engine: "agent" },
         include: { invoice: true },
         orderBy: { createdAt: "desc" },
         take: 6,
@@ -95,13 +103,13 @@ export default async function OverviewPage() {
   const [refInvoices, refDocuments] = await Promise.all([
     invoiceRefs.length
       ? prisma.invoice.findMany({
-          where: { id: { in: invoiceRefs } },
+          where: { orgId, id: { in: invoiceRefs } },
           select: { id: true, number: true },
         })
       : Promise.resolve([]),
     documentRefs.length
       ? prisma.policyDocument.findMany({
-          where: { id: { in: documentRefs } },
+          where: { orgId, id: { in: documentRefs } },
           select: { id: true, title: true },
         })
       : Promise.resolve([]),
@@ -115,8 +123,13 @@ export default async function OverviewPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Overview"
-        description="What the workspace looks like right now — data volume, agent activity and what needs a human."
+        description={`What ${org.name} looks like right now — data volume, agent activity and what needs a human. Your role: ${role}.`}
       />
+      {denied ? (
+        <div className="border border-l-4 border-l-destructive bg-muted/40 p-3 text-sm">
+          Your role ({role}) is not allowed to do that. Ask an owner or admin for access.
+        </div>
+      ) : null}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Invoices" value={invoiceCount} />
         <StatCard label="Payments" value={paymentCount} />

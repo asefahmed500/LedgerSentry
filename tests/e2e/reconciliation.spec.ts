@@ -1,6 +1,12 @@
 import { expect, test } from "@playwright/test"
 
-import { disconnectDb, prisma } from "../helpers/db"
+import { disconnectDb, getDefaultOrgId, prisma } from "../helpers/db"
+
+let orgId: string
+
+test.beforeAll(async () => {
+  orgId = await getDefaultOrgId()
+})
 
 test.describe.configure({ timeout: 600_000 })
 
@@ -85,7 +91,7 @@ test.describe("reconciliation workspace", () => {
     if (response.status() !== 200) {
       // The provider can be unavailable. What must never happen is a silent
       // failure: the run is recorded with an error the operator can inspect.
-      const invoice = await prisma.invoice.findUnique({ where: { number: invoiceNumber } })
+      const invoice = await prisma.invoice.findFirst({ where: { number: invoiceNumber, orgId } })
       const run = await prisma.agentRun.findFirst({
         where: { kind: "reconciliation", inputRef: invoice!.id },
         orderBy: { startedAt: "desc" },

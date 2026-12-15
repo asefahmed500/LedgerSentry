@@ -174,12 +174,15 @@ export async function extractRawTextFromBuffer(buffer: Buffer): Promise<{
 export async function extractDocumentFields(
   invoiceId: string,
   provider: "vision" | "tesseract" = "vision",
+  orgId?: string,
 ): Promise<ExtractedInvoiceFields> {
   const cacheKey = `${invoiceId}:${provider}`
   const cached = memoryCache.get(cacheKey)
   if (cached) return cached
 
-  const invoice = await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId } })
+  const invoice = await prisma.invoice.findFirstOrThrow({
+    where: { id: invoiceId, ...(orgId ? { orgId } : {}) },
+  })
   const fallback = {
     vendor: invoice.vendor,
     invoiceNumber: invoice.number,

@@ -1,22 +1,21 @@
 import { NextResponse } from "next/server"
 
-import { getCurrentUser } from "@/lib/auth"
+import { requireApiOrg } from "@/lib/org"
 import { extractFromBuffer, extractRawTextFromBuffer } from "@/lib/agent/ocr"
 import { detectImage } from "@/lib/file-signatures"
-import { clientIp, rateLimit, tooManyRequests } from "@/lib/rate-limit"
+import { rateLimit, tooManyRequests } from "@/lib/rate-limit"
 
 export const maxDuration = 120
 
 const MAX_BYTES = 8 * 1024 * 1024
 
 export async function POST(request: Request) {
-  const limit = rateLimit(`ocr:${clientIp(request)}`, 30, 60_000)
-  if (!limit.ok) return tooManyRequests(limit)
+  const auth = await requireApiOrg("write_books")
+  if ("response" in auth) return auth.response
+  const { context } = auth
 
-  const user = await getCurrentUser()
-  if (!user) {
-    return NextResponse.json({ ok: false, error: "Sign in to continue." }, { status: 401 })
-  }
+  const limit = rateLimit(`ocr:${context.user.id}`, 30, 60_000)
+  if (!limit.ok) return tooManyRequests(limit)
 
   let form: FormData
   try {

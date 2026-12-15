@@ -6,11 +6,18 @@ import {
   cleanupQaDocuments,
   cleanupQaInvoices,
   disconnectDb,
+  getDefaultOrgId,
   prisma,
   qaSuffix,
 } from "../helpers/db"
 
 test.describe.configure({ timeout: 240_000 })
+
+let orgId: string
+
+test.beforeAll(async () => {
+  orgId = await getDefaultOrgId()
+})
 
 function firstFile(dir: string, ext: string): string {
   const absolute = path.join(process.cwd(), dir)
@@ -49,11 +56,16 @@ test.describe("document upload wizard", () => {
     await card.getByRole("button", { name: "Upload invoice" }).click()
     await expect(page.getByText(`${number} is in the ledger.`)).toBeVisible()
 
-    const invoice = await prisma.invoice.findUnique({ where: { number } })
+    const invoice = await prisma.invoice.findFirst({ where: { number, orgId } })
     expect(invoice).not.toBeNull()
     expect(Number(invoice!.amount)).toBe(12345.67)
     expect(invoice!.isScanned).toBe(true)
     expect(invoice!.imagePath).toMatch(/^\/api\/files\/uploads\//)
+
+    const posted = await prisma.journalEntry.findFirst({
+      where: { source: "invoice", sourceRef: invoice!.id },
+    })
+    expect(posted).not.toBeNull()
 
     await page.goto("/dashboard/reconciliation")
     await expect(page.getByRole("row").filter({ hasText: number })).toBeVisible()
@@ -63,6 +75,7 @@ test.describe("document upload wizard", () => {
     const number = `QA-INV-DUP-${suffix}`
     await prisma.invoice.create({
       data: {
+        orgId,
         number,
         vendor: "QA Existing Vendor",
         vendorClean: "qa existing vendor",
@@ -85,7 +98,7 @@ test.describe("document upload wizard", () => {
     await card.getByRole("button", { name: "Next" }).click()
     await card.getByRole("button", { name: "Upload invoice" }).click()
     await expect(page.getByText(`Invoice number ${number} already exists`)).toBeVisible()
-    expect(await prisma.invoice.count({ where: { number } })).toBe(1)
+    expect(await prisma.invoice.count({ where: { number, orgId } })).toBe(1)
   })
 
   test("a PO PDF is text-extracted, uploaded and available to compliance", async ({
@@ -106,7 +119,7 @@ test.describe("document upload wizard", () => {
     await card.getByRole("button", { name: "Upload PO" }).click()
     await expect(page.getByText(`${title} uploaded.`)).toBeVisible()
 
-    const document = await prisma.policyDocument.findUnique({ where: { title } })
+    const document = await prisma.policyDocument.findFirst({ where: { title, orgId } })
     expect(document).not.toBeNull()
     expect(document!.text.length).toBeGreaterThan(40)
     expect(document!.pdfPath).toMatch(/^\/api\/files\/uploads\//)

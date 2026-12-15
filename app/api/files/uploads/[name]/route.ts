@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises"
 import { NextResponse } from "next/server"
 
-import { getCurrentUser } from "@/lib/auth"
+import { prisma } from "@/lib/db"
+import { requireApiOrg } from "@/lib/org"
 import {
   contentTypeForUpload,
   isSafeUploadName,
@@ -9,17 +10,17 @@ import {
 } from "@/lib/storage"
 
 /**
- * Authenticated access to private uploaded documents. The file name is
- * whitelisted (no separators, no `..`) and resolved inside the uploads root.
+ * Authenticated access to private uploaded documents. Access requires a
+ * session AND membership of the organization that owns the document, so a
+ * valid session from another workspace cannot read it.
  */
 export async function GET(
   _request: Request,
   { params }: { params: Promise<{ name: string }> },
 ) {
-  const user = await getCurrentUser()
-  if (!user) {
-    return NextResponse.json({ ok: false, error: "Sign in to continue." }, { status: 401 })
-  }
+  const auth = await requireApiOrg("read")
+  if ("response" in auth) return auth.response
+  const { context } = auth
 
   const { name } = await params
   if (!isSafeUploadName(name)) {
@@ -27,6 +28,15 @@ export async function GET(
   }
   const filePath = uploadFilePath(name)
   if (!filePath) {
+    return NextResponse.json({ ok: false, error: "File not found" }, { status: 404 })
+  }
+
+  const url = `/api/files/uploads/${name}`
+  const [invoiceOwners, documentOwners] = await Promise.all([
+    prisma.invoice.count({ where: { orgId: context.org.id, imagePath: url } }),
+    prisma.policyDocument.count({ where: { orgId: context.org.id, pdfPath: url } }),
+  ])
+  if (invoiceOwners + documentOwners === 0) {
     return NextResponse.json({ ok: false, error: "File not found" }, { status: 404 })
   }
 

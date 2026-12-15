@@ -36,7 +36,7 @@ async function main() {
     })
     if (!inv) throw new Error("no uploaded invoice found")
     console.log(`agent on UPLOADED invoice ${inv.number} (${inv.vendor}, ${Number(inv.amount)} BDT, linked PO: ${inv.po?.title ?? "none"})`)
-    const out = await retry(() => runReconciliationAgent(inv.id), "invoice agent")
+    const out = await retry(() => runReconciliationAgent(inv.id, inv.orgId), "invoice agent")
     console.log("DECISION:", JSON.stringify(out, null, 2))
   } else if (what === "po") {
     const docs = await prisma.policyDocument.findMany({
@@ -46,7 +46,7 @@ async function main() {
     for (const doc of docs) {
       console.log(`\nagent on UPLOADED PO ${doc.title} (${doc.vendor}, ${doc.text.trim().split(/\s+/).length} words)`)
       try {
-        const out = await retry(() => runComplianceAgent(doc.id), `po ${doc.title}`)
+        const out = await retry(() => runComplianceAgent(doc.id, doc.orgId), `po ${doc.title}`)
         const byStatus = out.outcomes.reduce<Record<string, number>>((acc, o) => {
           acc[o.status] = (acc[o.status] ?? 0) + 1
           return acc

@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server"
 import { Prisma } from "@/generated/client"
 
-import { getCurrentUser } from "@/lib/auth"
 import { prisma } from "@/lib/db"
+import { requireApiOrg } from "@/lib/org"
 import { isPdf } from "@/lib/file-signatures"
 import { errorMessage, log } from "@/lib/logger"
-import { clientIp, rateLimit, tooManyRequests } from "@/lib/rate-limit"
+import { rateLimit, tooManyRequests } from "@/lib/rate-limit"
 import { removeUpload, saveUpload } from "@/lib/storage"
 
 const MAX_BYTES = 20 * 1024 * 1024
@@ -16,13 +16,13 @@ function bad(error: string, status = 400) {
 }
 
 export async function POST(request: Request) {
-  const limit = rateLimit(`upload-policy:${clientIp(request)}`, 20, 60_000)
-  if (!limit.ok) return tooManyRequests(limit)
+  const auth = await requireApiOrg("write_books")
+  if ("response" in auth) return auth.response
+  const { context } = auth
+  const orgId = context.org.id
 
-  const user = await getCurrentUser()
-  if (!user) {
-    return bad("Sign in to upload documents", 401)
-  }
+  const limit = rateLimit(`upload-policy:${context.user.id}`, 20, 60_000)
+  if (!limit.ok) return tooManyRequests(limit)
 
   let form: FormData
   try {
@@ -46,10 +46,12 @@ export async function POST(request: Request) {
   const buffer = Buffer.from(await file.arrayBuffer())
   if (!isPdf(buffer)) return bad("Only PDF files are supported")
 
-  const count = await prisma.policyDocument.count()
+  const count = await prisma.policyDocument.count({ where: { orgId } })
   const title = rawTitle || `PO-UPLOAD-${String(count + 1).padStart(3, "0")}`
 
-  const existing = await prisma.policyDocument.findUnique({ where: { title } })
+  const existing = await prisma.policyDocument.findUnique({
+    where: { orgId_title: { orgId, title } },
+  })
   if (existing) return bad(`A document titled ${title} already exists`, 409)
 
   const saved = await saveUpload(buffer, ".pdf")
@@ -57,6 +59,7 @@ export async function POST(request: Request) {
   try {
     const doc = await prisma.policyDocument.create({
       data: {
+        orgId,
         title,
         vendor,
         text,

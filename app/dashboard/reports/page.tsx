@@ -29,6 +29,7 @@ import { PageHeader } from "@/components/dashboard/page-header"
 import { MatchStatusBadge } from "@/components/dashboard/status-badge"
 import { formatBDT, formatDate } from "@/components/dashboard/format"
 import { prisma } from "@/lib/db"
+import { requireOrg } from "@/lib/org"
 import { ArrowRightIcon, FileBarChartIcon } from "lucide-react"
 
 export const dynamic = "force-dynamic"
@@ -40,14 +41,17 @@ const complianceVariant = {
 } as const
 
 export default async function ReportsPage() {
+  const { org } = await requireOrg()
+  const orgId = org.id
   const matchResults = await prisma.matchResult.findMany({
-    where: { engine: "agent" },
+    where: { orgId, engine: "agent" },
     include: { invoice: true, transaction: true },
     orderBy: { createdAt: "desc" },
     take: 50,
   })
 
   const docs = await prisma.policyDocument.findMany({
+    where: { orgId },
     include: {
       results: {
         where: { engine: "agent" },
