@@ -3,6 +3,7 @@ import type { Prisma } from "@/generated/client"
 
 import { prisma } from "@/lib/db"
 import { agentModel, agentModelId, confidenceThreshold } from "@/lib/agent/zhipu"
+import { coerceSubmitObject, optionalNumber } from "@/lib/agent/parse"
 import { buildReconciliationTools, type ToolContext } from "@/lib/agent/tools"
 import { failRun, finishRun, logStep, startRun } from "@/lib/agent/trajectory"
 import type { ReconciliationOutput } from "@/lib/types"
@@ -14,7 +15,7 @@ Authoritative data: the invoice facts in the task message come from the ledger r
 Your procedure:
 1. Get the invoice facts. If the invoice is a scanned image, call extract_document_fields first and compare against the ledger record.
 2. Find candidate payments with lookup_transaction. Search by payer substring and a date window around the invoice due date (due date ± 7 days is a good start). Broaden with amount tolerance when needed.
-3. If a payer string differs from the invoice vendor, call fuzzy_match_vendor to score it. Scores >= 85 are strong; 70-84 need corroborating evidence (amount + date); below 70 usually means no reliable match.
+3. If a payer string differs from the invoice vendor, call fuzzy_match_vendor to score it. Scores >= 85 are strong; 70-84 need corroborating evidence (amount + date); below 70 usually means no reliable match. Its aliasVendor/aliasMatch fields say whether a human has already confirmed the two names are the same vendor.
 4. Decide:
    - matched: one transaction covers the invoice (amount within ~1%, or an explained tolerance) — matchType "exact" or "fuzzy".
    - matched with matchType "batch": several invoices were settled by ONE transaction. Verify the sum of the related invoices equals the transaction amount within ~1% before claiming this.
@@ -25,6 +26,43 @@ Your procedure:
 7. Finish by calling submit_reconciliation_result exactly once with a plain-language explanation that cites the concrete evidence (transaction reference, amount difference, fuzzy score, dates).
 
 Work efficiently: typically 2-5 tool calls are enough.`
+
+const MATCH_STATUSES = ["matched", "partial", "unmatched"] as const
+const MATCH_TYPES = ["exact", "fuzzy", "batch", "partial-payment"] as const
+
+export function normalizeReconciliationOutput(raw: unknown): ReconciliationOutput {
+  const value = coerceSubmitObject(raw, "a reconciliation result")
+  const status = String(value.status)
+  if (!MATCH_STATUSES.includes(status as (typeof MATCH_STATUSES)[number])) {
+    throw new Error(`The agent submitted an unknown match status "${status}"`)
+  }
+  const confidence = Number(value.confidence)
+  if (!Number.isFinite(confidence)) {
+    throw new Error("The agent submitted a result without a confidence score")
+  }
+  const matchType = MATCH_TYPES.includes(value.matchType as (typeof MATCH_TYPES)[number])
+    ? (value.matchType as ReconciliationOutput["matchType"])
+    : null
+
+  return {
+    invoiceId: "",
+    invoiceNumber: "",
+    status: status as ReconciliationOutput["status"],
+    matchType,
+    transactionReference:
+      typeof value.transactionReference === "string" && value.transactionReference.trim()
+        ? value.transactionReference.trim()
+        : null,
+    amountPaid: optionalNumber(value.amountPaid),
+    percentReceived: optionalNumber(value.percentReceived),
+    confidence: Math.min(100, Math.max(0, Math.round(confidence))),
+    explanation:
+      typeof value.explanation === "string" && value.explanation.trim()
+        ? value.explanation.trim()
+        : "No explanation was provided by the agent.",
+    needsHumanReview: Boolean(value.needsHumanReview),
+  }
+}
 
 export async function runReconciliationAgent(invoiceId: string): Promise<ReconciliationOutput> {
   const invoice = await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId } })
@@ -62,15 +100,22 @@ Scanned image: ${invoice.isScanned ? `yes (${invoice.imagePath})` : "no"}`,
       throw new Error("Agent finished without submitting a result")
     }
 
-    const output = submitCall.input as ReconciliationOutput
+    const output = normalizeReconciliationOutput(submitCall.input)
     output.invoiceId = invoice.id
     output.invoiceNumber = invoice.number
-    output.needsHumanReview =
-      output.needsHumanReview || output.confidence < confidenceThreshold()
 
     const transaction = output.transactionReference
       ? await prisma.transaction.findUnique({ where: { reference: output.transactionReference } })
       : null
+
+    // A claimed match with no verifiable payment cannot be auto-accepted.
+    if (output.status !== "unmatched" && !transaction) {
+      output.needsHumanReview = true
+      output.explanation += " (No transaction in the ledger matches the cited reference.)"
+    }
+
+    output.needsHumanReview =
+      output.needsHumanReview || output.confidence < confidenceThreshold()
 
     const matchResult = await prisma.matchResult.upsert({
       where: { invoiceId_engine: { invoiceId: invoice.id, engine: "agent" } },

@@ -32,7 +32,10 @@ const severityVariant = {
 } as const
 
 export default async function PoliciesPage() {
-  const rules = await prisma.rule.findMany({ orderBy: { code: "asc" } })
+  const rules = await prisma.rule.findMany({
+    orderBy: { code: "asc" },
+    include: { _count: { select: { compliance: true } } },
+  })
 
   return (
     <div className="flex flex-col gap-6">
@@ -99,7 +102,11 @@ export default async function PoliciesPage() {
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-1">
                       <EditRuleDialog rule={rule} />
-                      <DeleteRuleButton id={rule.id} code={rule.code} />
+                      <DeleteRuleButton
+                        id={rule.id}
+                        code={rule.code}
+                        findings={rule._count.compliance}
+                      />
                     </div>
                   </TableCell>
                 </TableRow>

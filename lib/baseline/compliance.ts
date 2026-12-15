@@ -35,7 +35,7 @@ export async function runBaselineCompliance(documentId: string) {
         ruleId: rule.id,
         status: decision.status,
         rationale: explanation,
-        confidence: decision.matchedKeyword ? 100 : 100,
+        confidence: 100,
         engine: "baseline",
       },
       update: {

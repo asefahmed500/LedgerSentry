@@ -64,10 +64,15 @@ model MatchResult {
   explanation   String
   engine        String
   runId         String?
+  reviewStatus  String        @default("unreviewed")
+  reviewedBy    String?
+  reviewedAt    DateTime?
+  reviewNote    String?
   createdAt     DateTime      @default(now())
 
   @@unique([invoiceId, engine])
   @@index([engine, status])
+  @@index([reviewStatus])
 }
 
 model Rule {
@@ -82,7 +87,7 @@ model Rule {
 
 model PolicyDocument {
   id                 String             @id @default(cuid())
-  title              String
+  title              String             @unique
   vendor             String
   text               String
   pdfPath            String?
@@ -106,23 +111,43 @@ model ComplianceResult {
   confidence    Int            @default(0)
   engine        String
   runId         String?
+  reviewStatus  String         @default("unreviewed")
+  reviewedBy    String?
+  reviewedAt    DateTime?
   createdAt     DateTime       @default(now())
 
   @@unique([documentId, ruleId, engine])
   @@index([engine, status])
+  @@index([reviewStatus])
 }
 
 model ReviewItem {
-  id        String    @id @default(cuid())
-  kind      String
-  refId     String
-  reason    String
-  status    String    @default("pending")
-  decidedBy String?
-  decidedAt DateTime?
-  createdAt DateTime  @default(now())
+  id           String    @id @default(cuid())
+  kind         String
+  refId        String
+  reason       String
+  status       String    @default("pending")
+  decidedBy    String?
+  decidedAt    DateTime?
+  decisionNote String?
+  createdAt    DateTime  @default(now())
 
   @@index([status])
+}
+
+model VendorAlias {
+  id          String   @id @default(cuid())
+  alias       String   @unique
+  aliasClean  String
+  vendor      String
+  vendorClean String
+  source      String   @default("review")
+  confidence  Int      @default(100)
+  createdBy   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([vendorClean])
 }
 
 model AgentRun {

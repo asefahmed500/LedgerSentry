@@ -45,6 +45,9 @@ export interface ReconciliationAgentInfo {
   transactionAmount: number | null
   fuzzyScore: number | null
   fuzzyVerdict: string | null
+  aliasVendor: string | null
+  reviewStatus: string
+  reviewNote: string | null
   runId: string | null
 }
 
@@ -135,10 +138,38 @@ function DetailsDialog({ row }: { row: ReconciliationRow }) {
                     <Dash />
                   )}
                 </Field>
+                <Field label="Known vendor alias">
+                  {agent.aliasVendor ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <Link2Icon className="size-3.5 text-primary" />
+                      {agent.aliasVendor}
+                    </span>
+                  ) : (
+                    <Dash />
+                  )}
+                </Field>
+                <Field label="Human review">
+                  {agent.reviewStatus === "unreviewed" ? (
+                    <span className="text-muted-foreground">not reviewed</span>
+                  ) : (
+                    <Badge
+                      variant={
+                        agent.reviewStatus === "approved" ? "secondary" : "destructive"
+                      }
+                    >
+                      {agent.reviewStatus}
+                    </Badge>
+                  )}
+                </Field>
                 <Field label="Confidence">
                   <span className="tabular-nums">{agent.confidence}%</span>
                 </Field>
               </div>
+              {agent.reviewNote ? (
+                <p className="text-xs italic text-muted-foreground">
+                  Reviewer note: “{agent.reviewNote}”
+                </p>
+              ) : null}
               <div className="flex flex-col gap-1.5">
                 <span className="text-xs font-medium text-muted-foreground">
                   Confidence
@@ -252,7 +283,7 @@ export function ReconciliationTable({ rows }: { rows: ReconciliationRow[] }) {
   return (
     <div className="flex flex-col gap-3">
       <Tabs value={filter} onValueChange={(value) => setFilter(String(value))}>
-        <TabsList>
+        <TabsList className="max-w-full overflow-x-auto">
           {filters.map((name) => (
             <TabsTrigger key={name} value={name}>
               {name}

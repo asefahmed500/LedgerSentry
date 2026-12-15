@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation"
+import { DownloadIcon } from "lucide-react"
 
 import { getRunWithSteps } from "@/lib/agent/trajectory"
 import { formatDateTime } from "@/components/dashboard/format"
@@ -9,6 +10,7 @@ import {
   type TrajectoryStepView,
 } from "@/components/dashboard/trajectory-view"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import {
   Card,
   CardContent,
@@ -60,6 +62,12 @@ export default async function TrajectoryDetailPage({
       <PageHeader
         title="Trajectory"
         description="Step-by-step trace of a single agent run — reasoning, tool calls and the final answer."
+        actions={
+          <Button variant="outline" render={<a href={`/api/trajectories/${run.id}`} />}>
+            <DownloadIcon />
+            Export JSON
+          </Button>
+        }
       />
       <Card size="sm">
         <CardHeader>

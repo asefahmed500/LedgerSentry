@@ -49,7 +49,13 @@ const items: NavItem[] = [
   { title: "Metrics", href: "/dashboard/metrics", icon: GaugeIcon },
 ]
 
-export function AppSidebar({ user }: { user: { name: string; email: string } | null }) {
+export function AppSidebar({
+  user,
+  model,
+}: {
+  user: { name: string; email: string } | null
+  model: string
+}) {
   const pathname = usePathname()
   const router = useRouter()
 
@@ -111,7 +117,7 @@ export function AppSidebar({ user }: { user: { name: string; email: string } | n
             {user?.name || "Reviewer"}
           </p>
           <p className="truncate text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">
-            Powered by GLM-4.7-Flash
+            Powered by {model}
           </p>
           <Button
             variant="ghost"

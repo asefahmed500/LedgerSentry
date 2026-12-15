@@ -1,17 +1,24 @@
-import { mkdir, writeFile } from "node:fs/promises"
-import path from "node:path"
-import { randomUUID } from "node:crypto"
-
 import { NextResponse } from "next/server"
+import { Prisma } from "@/generated/client"
 
 import { getCurrentUser } from "@/lib/auth"
 import { prisma } from "@/lib/db"
+import { isPdf } from "@/lib/file-signatures"
+import { errorMessage, log } from "@/lib/logger"
+import { clientIp, rateLimit, tooManyRequests } from "@/lib/rate-limit"
+import { removeUpload, saveUpload } from "@/lib/storage"
+
+const MAX_BYTES = 20 * 1024 * 1024
+const MAX_TEXT_CHARS = 2_000_000
 
 function bad(error: string, status = 400) {
   return NextResponse.json({ ok: false, error }, { status })
 }
 
 export async function POST(request: Request) {
+  const limit = rateLimit(`upload-policy:${clientIp(request)}`, 20, 60_000)
+  if (!limit.ok) return tooManyRequests(limit)
+
   const user = await getCurrentUser()
   if (!user) {
     return bad("Sign in to upload documents", 401)
@@ -30,35 +37,45 @@ export async function POST(request: Request) {
   const text = String(form.get("text") || "")
 
   if (!(file instanceof File) || file.size === 0) return bad("PO PDF is required")
-  if (file.size > 20 * 1024 * 1024) return bad("File too large (max 20MB)")
+  if (file.size > MAX_BYTES) return bad("File too large (max 20MB)")
   if (!vendor) return bad("Vendor is required")
   if (vendor.length > 200) return bad("Vendor name too long")
-  if (file.type && file.type !== "application/pdf") return bad("Only PDF files are supported")
   if (rawTitle.length > 120) return bad("Title too long")
+  if (text.length > MAX_TEXT_CHARS) return bad("Extracted text is too large")
+
+  const buffer = Buffer.from(await file.arrayBuffer())
+  if (!isPdf(buffer)) return bad("Only PDF files are supported")
 
   const count = await prisma.policyDocument.count()
   const title = rawTitle || `PO-UPLOAD-${String(count + 1).padStart(3, "0")}`
-  const existing = await prisma.policyDocument.findFirst({ where: { title } })
+
+  const existing = await prisma.policyDocument.findUnique({ where: { title } })
   if (existing) return bad(`A document titled ${title} already exists`, 409)
 
-  const uploadsDir = path.join(process.cwd(), "public", "uploads")
-  await mkdir(uploadsDir, { recursive: true })
-  const fileName = `${randomUUID()}.pdf`
-  await writeFile(path.join(uploadsDir, fileName), Buffer.from(await file.arrayBuffer()))
+  const saved = await saveUpload(buffer, ".pdf")
 
-  const doc = await prisma.policyDocument.create({
-    data: {
-      title,
-      vendor,
-      text,
-      pdfPath: `/uploads/${fileName}`,
-      expectedViolations: [],
-    },
-  })
+  try {
+    const doc = await prisma.policyDocument.create({
+      data: {
+        title,
+        vendor,
+        text,
+        pdfPath: saved.url,
+        expectedViolations: [],
+      },
+    })
 
-  return NextResponse.json({
-    ok: true,
-    document: { id: doc.id, title: doc.title },
-    textExtracted: text.trim().length > 0,
-  })
+    return NextResponse.json({
+      ok: true,
+      document: { id: doc.id, title: doc.title },
+      textExtracted: text.trim().length > 0,
+    })
+  } catch (error) {
+    await removeUpload(saved.name)
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      return bad(`A document titled ${title} already exists`, 409)
+    }
+    log("error", "policy_upload_failed", { error: errorMessage(error) })
+    return bad("Could not save the document. Try again.", 500)
+  }
 }

@@ -1,15 +1,14 @@
 import Image from "next/image"
 import { CheckIcon, XIcon } from "lucide-react"
 
-import { approveReviewItem, rejectReviewItem } from "@/app/dashboard/actions"
 import { formatBDT, formatDate, formatDateTime } from "@/components/dashboard/format"
+import { ReviewActions } from "@/components/dashboard/review/review-actions"
 import {
   ComplianceStatusBadge,
   MatchStatusBadge,
 } from "@/components/dashboard/status-badge"
 import { PdfViewer } from "@/components/dashboard/pdf-viewer"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import {
   Card,
   CardContent,
@@ -26,6 +25,7 @@ export interface ReviewCardItem {
   status: string
   decidedBy: string | null
   decidedAt: Date | null
+  decisionNote: string | null
   createdAt: Date
 }
 
@@ -123,6 +123,7 @@ function ReconciliationEvidence({
               alt={`Scan of invoice ${data.invoice.number}`}
               width={320}
               height={420}
+              unoptimized
               className="h-auto w-full border"
             />
           ) : null}
@@ -273,25 +274,22 @@ export function ReviewCard({
       </CardContent>
       <CardFooter>
         {item.status === "pending" ? (
-          <div className="flex w-full justify-end gap-2">
-            <form action={approveReviewItem.bind(null, item.id)}>
-              <Button type="submit" size="sm">
-                <CheckIcon />
-                Approve
-              </Button>
-            </form>
-            <form action={rejectReviewItem.bind(null, item.id)}>
-              <Button type="submit" variant="destructive" size="sm">
-                <XIcon />
-                Reject
-              </Button>
-            </form>
-          </div>
+          <ReviewActions itemId={item.id} />
         ) : (
-          <p className="text-xs text-muted-foreground">
-            {item.status} by {item.decidedBy ?? "unknown"} ·{" "}
-            {item.decidedAt ? formatDateTime(item.decidedAt) : "no timestamp"}
-          </p>
+          <div className="flex flex-col gap-1">
+            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              {item.status === "approved" ? (
+                <CheckIcon className="size-3.5 text-primary" />
+              ) : (
+                <XIcon className="size-3.5 text-destructive" />
+              )}
+              {item.status} by {item.decidedBy ?? "unknown"} ·{" "}
+              {item.decidedAt ? formatDateTime(item.decidedAt) : "no timestamp"}
+            </p>
+            {item.decisionNote ? (
+              <p className="text-xs italic text-muted-foreground">“{item.decisionNote}”</p>
+            ) : null}
+          </div>
         )}
       </CardFooter>
     </Card>

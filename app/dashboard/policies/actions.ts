@@ -1,7 +1,9 @@
 "use server"
 
 import { revalidatePath } from "next/cache"
+import { Prisma } from "@/generated/client"
 
+import { getCurrentUser } from "@/lib/auth"
 import { prisma } from "@/lib/db"
 
 export interface RuleInput {
@@ -12,45 +14,135 @@ export interface RuleInput {
   severity: "critical" | "major" | "minor"
 }
 
-function parseKeywords(raw: string) {
-  return raw
-    .split(/[,\n]/)
-    .map((k) => k.trim())
-    .filter(Boolean)
+export type RuleActionResult =
+  | { ok: true; message: string }
+  | { ok: false; error: string }
+
+const RULE_CATEGORIES = [
+  "payment_terms",
+  "liability",
+  "delivery",
+  "termination",
+  "pricing",
+  "warranty",
+  "legal",
+] as const
+
+const SEVERITIES = new Set(["critical", "major", "minor"])
+const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,19}$/
+
+function parseKeywords(raw: string): string[] {
+  return [
+    ...new Set(
+      raw
+        .split(/[,\n]/)
+        .map((k) => k.trim())
+        .filter(Boolean),
+    ),
+  ]
 }
 
-export async function createRule(input: RuleInput) {
-  await prisma.rule.create({
-    data: {
-      code: input.code.trim(),
-      category: input.category.trim(),
-      description: input.description.trim(),
-      keywords: parseKeywords(input.keywords),
-      severity: input.severity,
-    },
-  })
+function validate(input: RuleInput): string | null {
+  if (!CODE_RE.test(input.code.trim())) {
+    return "Code must be 1-20 characters: letters, digits, dash or underscore."
+  }
+  if (!(RULE_CATEGORIES as readonly string[]).includes(input.category)) {
+    return "Choose a valid category."
+  }
+  if (!input.description.trim() || input.description.trim().length > 500) {
+    return "Description is required (max 500 characters)."
+  }
+  if (!SEVERITIES.has(input.severity)) {
+    return "Choose a valid severity."
+  }
+  const keywords = parseKeywords(input.keywords)
+  if (keywords.length > 30) return "At most 30 baseline keywords."
+  if (keywords.some((k) => k.length > 80)) return "Each keyword must be 80 characters or fewer."
+  return null
+}
+
+function revalidateRulebook() {
   revalidatePath("/dashboard/policies")
   revalidatePath("/dashboard/compliance")
 }
 
-export async function updateRule(id: string, input: RuleInput) {
-  await prisma.rule.update({
+export async function createRule(input: RuleInput): Promise<RuleActionResult> {
+  if (!(await getCurrentUser())) return { ok: false, error: "Sign in to manage the rulebook." }
+  const problem = validate(input)
+  if (problem) return { ok: false, error: problem }
+
+  try {
+    await prisma.rule.create({
+      data: {
+        code: input.code.trim(),
+        category: input.category,
+        description: input.description.trim(),
+        keywords: parseKeywords(input.keywords),
+        severity: input.severity,
+      },
+    })
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      return { ok: false, error: `A rule with code ${input.code.trim()} already exists.` }
+    }
+    throw error
+  }
+
+  revalidateRulebook()
+  return { ok: true, message: `Rule ${input.code.trim()} created.` }
+}
+
+export async function updateRule(id: string, input: RuleInput): Promise<RuleActionResult> {
+  if (!(await getCurrentUser())) return { ok: false, error: "Sign in to manage the rulebook." }
+  const problem = validate(input)
+  if (problem) return { ok: false, error: problem }
+
+  const existing = await prisma.rule.findUnique({ where: { id }, select: { id: true } })
+  if (!existing) return { ok: false, error: "This rule no longer exists." }
+
+  try {
+    await prisma.rule.update({
+      where: { id },
+      data: {
+        code: input.code.trim(),
+        category: input.category,
+        description: input.description.trim(),
+        keywords: parseKeywords(input.keywords),
+        severity: input.severity,
+      },
+    })
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      return { ok: false, error: `A rule with code ${input.code.trim()} already exists.` }
+    }
+    throw error
+  }
+
+  revalidateRulebook()
+  return { ok: true, message: `Rule ${input.code.trim()} updated.` }
+}
+
+export async function deleteRule(id: string): Promise<RuleActionResult> {
+  if (!(await getCurrentUser())) return { ok: false, error: "Sign in to manage the rulebook." }
+
+  const rule = await prisma.rule.findUnique({
     where: { id },
-    data: {
-      code: input.code.trim(),
-      category: input.category.trim(),
-      description: input.description.trim(),
-      keywords: parseKeywords(input.keywords),
-      severity: input.severity,
-    },
+    include: { _count: { select: { compliance: true } } },
   })
-  revalidatePath("/dashboard/policies")
-  revalidatePath("/dashboard/compliance")
-}
+  if (!rule) return { ok: false, error: "This rule no longer exists." }
 
-export async function deleteRule(id: string) {
-  await prisma.complianceResult.deleteMany({ where: { ruleId: id } })
-  await prisma.rule.delete({ where: { id } })
-  revalidatePath("/dashboard/policies")
-  revalidatePath("/dashboard/compliance")
+  // Findings are audit evidence; removing the rule removes them too. The UI
+  // asks for confirmation with the exact count before this runs.
+  await prisma.$transaction([
+    prisma.complianceResult.deleteMany({ where: { ruleId: id } }),
+    prisma.rule.delete({ where: { id } }),
+  ])
+
+  revalidateRulebook()
+  return {
+    ok: true,
+    message: `Rule ${rule.code} deleted${
+      rule._count.compliance ? ` with ${rule._count.compliance} finding(s)` : ""
+    }.`,
+  }
 }

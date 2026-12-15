@@ -1,12 +1,23 @@
 import { NextResponse } from "next/server"
 
+import { getCurrentUser } from "@/lib/auth"
 import { extractFromBuffer, extractRawTextFromBuffer } from "@/lib/agent/ocr"
+import { detectImage } from "@/lib/file-signatures"
+import { clientIp, rateLimit, tooManyRequests } from "@/lib/rate-limit"
 
 export const maxDuration = 120
 
 const MAX_BYTES = 8 * 1024 * 1024
 
 export async function POST(request: Request) {
+  const limit = rateLimit(`ocr:${clientIp(request)}`, 30, 60_000)
+  if (!limit.ok) return tooManyRequests(limit)
+
+  const user = await getCurrentUser()
+  if (!user) {
+    return NextResponse.json({ ok: false, error: "Sign in to continue." }, { status: 401 })
+  }
+
   let form: FormData
   try {
     form = await request.formData()
@@ -23,8 +34,15 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: "File too large (max 8MB)" }, { status: 400 })
   }
 
+  const buffer = Buffer.from(await file.arrayBuffer())
+  if (!detectImage(buffer)) {
+    return NextResponse.json(
+      { ok: false, error: "Only PNG, JPG or WebP images can be read" },
+      { status: 400 },
+    )
+  }
+
   try {
-    const buffer = Buffer.from(await file.arrayBuffer())
     if (mode === "text") {
       const { text, source } = await extractRawTextFromBuffer(buffer)
       return NextResponse.json({ ok: true, text, source })

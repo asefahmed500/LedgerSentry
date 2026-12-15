@@ -1,4 +1,5 @@
 import { Logo } from "@/components/logo"
+import { agentModelId } from "@/lib/agent/zhipu"
 
 const footerLinks = [
   { label: "Product", href: "#features" },
@@ -35,7 +36,7 @@ export function Footer() {
       </div>
       <div className="border-t">
         <div className="mx-auto flex w-full max-w-6xl items-center justify-between px-6 py-4 text-xs text-muted-foreground">
-          <span>GLM-5.3-Flash · Z.AI</span>
+          <span>{agentModelId()} · Z.AI</span>
           <span>Trajectory-logged decisions</span>
         </div>
       </div>

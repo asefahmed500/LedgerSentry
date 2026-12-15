@@ -1,5 +1,10 @@
 import { prisma } from "@/lib/db"
 import { isFuzzyNameMatch } from "@/lib/fuzzy"
+import {
+  isSameVendor,
+  loadVendorAliasIndex,
+  type AliasIndex,
+} from "@/lib/vendor-alias"
 import type { MatchStatus } from "@/lib/types"
 
 const AMOUNT_TOLERANCE = 0.01
@@ -12,13 +17,14 @@ function daysBetween(a: Date, b: Date) {
 export function baselineMatchDecision(
   invoice: { vendor: string; amount: number; dueDate: Date },
   transactions: { id: string; payer: string; amount: number; date: Date }[],
+  aliasIndex: AliasIndex = new Map(),
 ): { status: MatchStatus; transactionId: string | null } {
   for (const tx of transactions) {
     const amountDiff = Math.abs(tx.amount - invoice.amount) / invoice.amount
     const dateOk = daysBetween(tx.date, invoice.dueDate) <= DATE_WINDOW_DAYS
     const vendorOk =
-      tx.payer.toLowerCase().includes(invoice.vendor.toLowerCase()) ||
-      isFuzzyNameMatch(tx.payer, invoice.vendor, 97)
+      isFuzzyNameMatch(tx.payer, invoice.vendor, 97) ||
+      isSameVendor(aliasIndex, tx.payer, invoice.vendor)
     if (amountDiff < AMOUNT_TOLERANCE && dateOk && vendorOk) {
       return { status: "matched", transactionId: tx.id }
     }
@@ -26,9 +32,13 @@ export function baselineMatchDecision(
   return { status: "unmatched", transactionId: null }
 }
 
-export async function runBaselineReconciliation(invoiceId: string) {
+export async function runBaselineReconciliation(
+  invoiceId: string,
+  aliasIndex?: AliasIndex,
+) {
   const invoice = await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId } })
   const transactions = await prisma.transaction.findMany()
+  const aliases = aliasIndex ?? (await loadVendorAliasIndex())
 
   const decision = baselineMatchDecision(
     {
@@ -42,6 +52,7 @@ export async function runBaselineReconciliation(invoiceId: string) {
       amount: Number(t.amount),
       date: t.date,
     })),
+    aliases,
   )
 
   return prisma.matchResult.upsert({
@@ -71,8 +82,9 @@ export async function runBaselineReconciliation(invoiceId: string) {
 
 export async function runBaselineReconciliationAll() {
   const invoices = await prisma.invoice.findMany({ select: { id: true } })
+  const aliasIndex = await loadVendorAliasIndex()
   for (const inv of invoices) {
-    await runBaselineReconciliation(inv.id)
+    await runBaselineReconciliation(inv.id, aliasIndex)
   }
   return invoices.length
 }

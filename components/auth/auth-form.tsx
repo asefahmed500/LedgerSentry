@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation"
 import Link from "next/link"
 import { ArrowRightIcon } from "lucide-react"
 
+import { safeReturnPath } from "@/lib/navigation"
 import { Button } from "@/components/ui/button"
 import {
   Field,
@@ -46,7 +47,7 @@ export function AuthForm({
         setError(body.error || "Something went wrong.")
         return
       }
-      router.push(next)
+      router.push(safeReturnPath(next))
       router.refresh()
     } catch {
       setError("Network error — is the server running?")

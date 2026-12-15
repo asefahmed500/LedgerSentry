@@ -1,24 +1,25 @@
-import { mkdir, writeFile } from "node:fs/promises"
-import path from "node:path"
-import { randomUUID } from "node:crypto"
-
 import { NextResponse } from "next/server"
 import { Prisma } from "@/generated/client"
 
 import { getCurrentUser } from "@/lib/auth"
 import { prisma } from "@/lib/db"
+import { detectImage } from "@/lib/file-signatures"
+import { normalizeEntityName } from "@/lib/fuzzy"
+import { errorMessage, log } from "@/lib/logger"
+import { clientIp, rateLimit, tooManyRequests } from "@/lib/rate-limit"
+import { removeUpload, saveUpload } from "@/lib/storage"
 
-const ALLOWED = new Map([
-  ["image/png", ".png"],
-  ["image/jpeg", ".jpg"],
-  ["image/webp", ".webp"],
-])
+const MAX_BYTES = 10 * 1024 * 1024
+const MAX_AMOUNT = 1_000_000_000
 
 function bad(error: string, status = 400) {
   return NextResponse.json({ ok: false, error }, { status })
 }
 
 export async function POST(request: Request) {
+  const limit = rateLimit(`upload-invoice:${clientIp(request)}`, 20, 60_000)
+  if (!limit.ok) return tooManyRequests(limit)
+
   const user = await getCurrentUser()
   if (!user) {
     return bad("Sign in to upload documents", 401)
@@ -40,66 +41,83 @@ export async function POST(request: Request) {
   const poIdRaw = String(form.get("poId") || "").trim()
 
   if (!(file instanceof File) || file.size === 0) return bad("Invoice image is required")
+  if (file.size > MAX_BYTES) return bad("Invoice image is too large (max 10MB)")
   if (!vendor) return bad("Vendor is required")
   if (vendor.length > 200) return bad("Vendor name too long")
   if (!Number.isFinite(amount) || amount <= 0) return bad("Amount must be a positive number")
-  if (amount > 1_000_000_000) return bad("Amount is unrealistically large")
+  if (amount > MAX_AMOUNT) return bad("Amount is unrealistically large")
   const issue = new Date(issueDate)
   const due = new Date(dueDate)
   if (Number.isNaN(issue.getTime())) return bad("Valid issue date is required")
   if (Number.isNaN(due.getTime())) return bad("Valid due date is required")
   if (due < issue) return bad("Due date cannot be before the issue date")
+  if (rawNumber.length > 60) return bad("Invoice number too long")
+
+  const buffer = Buffer.from(await file.arrayBuffer())
+  const image = detectImage(buffer)
+  if (!image) return bad("Only PNG, JPG or WebP invoice images are supported")
 
   let poId: string | null = null
   if (poIdRaw) {
-    const po = await prisma.policyDocument.findUnique({ where: { id: poIdRaw }, select: { id: true } })
+    const po = await prisma.policyDocument.findUnique({
+      where: { id: poIdRaw },
+      select: { id: true },
+    })
     if (!po) return bad("Linked PO not found", 404)
     poId = po.id
   }
 
-  const ext = ALLOWED.get(file.type)
-  if (!ext) return bad("Only PNG, JPG or WebP invoice images are supported")
+  const saved = await saveUpload(buffer, image.ext)
 
-  const count = await prisma.invoice.count()
-  const number =
-    rawNumber || `INV-2026-${String(count + 1).padStart(4, "0")}`
-  const existing = await prisma.invoice.findUnique({ where: { number } })
-  if (existing) return bad(`Invoice number ${number} already exists`, 409)
-
-  const uploadsDir = path.join(process.cwd(), "public", "uploads")
-  await mkdir(uploadsDir, { recursive: true })
-  const fileName = `${randomUUID()}${ext}`
-  await writeFile(path.join(uploadsDir, fileName), Buffer.from(await file.arrayBuffer()))
-
-  let invoice
-  try {
-    invoice = await prisma.invoice.create({
-      data: {
-        number,
-        vendor,
-        vendorClean: vendor
-          .toLowerCase()
-          .replace(/\bm\/s\b|\bltd\.?|\blimited|\(bd\)|[.&]/g, " ")
-          .replace(/\s+/g, " ")
-          .trim(),
-        amount,
-        issueDate: issue,
-        dueDate: due,
-        isScanned: true,
-        imagePath: `/uploads/${fileName}`,
-        expectedMatch: "",
-        poId,
-      },
-    })
-  } catch (e) {
-    if (
-      e instanceof Prisma.PrismaClientKnownRequestError &&
-      e.code === "P2002"
-    ) {
-      return bad(`Invoice number ${number} already exists`, 409)
-    }
-    throw e
+  const base = {
+    vendor,
+    vendorClean: normalizeEntityName(vendor),
+    amount,
+    issueDate: issue,
+    dueDate: due,
+    isScanned: true,
+    imagePath: saved.url,
+    expectedMatch: "",
+    poId,
   }
 
-  return NextResponse.json({ ok: true, invoice: { id: invoice.id, number: invoice.number } })
+  if (rawNumber) {
+    const existing = await prisma.invoice.findUnique({ where: { number: rawNumber } })
+    if (existing) {
+      await removeUpload(saved.name)
+      return bad(`Invoice number ${rawNumber} already exists`, 409)
+    }
+    try {
+      const invoice = await prisma.invoice.create({
+        data: { ...base, number: rawNumber },
+      })
+      return NextResponse.json({ ok: true, invoice: { id: invoice.id, number: invoice.number } })
+    } catch (error) {
+      await removeUpload(saved.name)
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+        return bad(`Invoice number ${rawNumber} already exists`, 409)
+      }
+      throw error
+    }
+  }
+
+  // Auto-number: retry on the unique constraint instead of failing a race.
+  const count = await prisma.invoice.count()
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const number = `INV-2026-${String(count + 1 + attempt).padStart(4, "0")}`
+    try {
+      const invoice = await prisma.invoice.create({ data: { ...base, number } })
+      return NextResponse.json({ ok: true, invoice: { id: invoice.id, number: invoice.number } })
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+        continue
+      }
+      await removeUpload(saved.name)
+      log("error", "invoice_upload_failed", { error: errorMessage(error) })
+      return bad("Could not save the invoice. Try again.", 500)
+    }
+  }
+
+  await removeUpload(saved.name)
+  return bad("Could not allocate a unique invoice number. Try again.", 409)
 }

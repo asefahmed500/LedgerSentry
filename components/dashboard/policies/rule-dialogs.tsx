@@ -6,6 +6,17 @@ import { PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog"
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -108,18 +119,68 @@ export function EditRuleDialog({
   )
 }
 
-export function DeleteRuleButton({ id, code }: { id: string; code: string }) {
+export function DeleteRuleButton({
+  id,
+  code,
+  findings = 0,
+}: {
+  id: string
+  code: string
+  findings?: number
+}) {
+  const router = useRouter()
   const [pending, startTransition] = useTransition()
+  const [open, setOpen] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  function confirm() {
+    setError(null)
+    startTransition(async () => {
+      const result = await deleteRule(id)
+      if (!result.ok) {
+        setError(result.error)
+        return
+      }
+      setOpen(false)
+      router.refresh()
+    })
+  }
+
   return (
-    <Button
-      variant="ghost"
-      size="icon-sm"
-      aria-label={`Delete ${code}`}
-      disabled={pending}
-      onClick={() => startTransition(() => deleteRule(id))}
-    >
-      {pending ? <Spinner /> : <Trash2Icon />}
-    </Button>
+    <AlertDialog open={open} onOpenChange={setOpen}>
+      <AlertDialogTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={`Delete ${code}`}
+            disabled={pending}
+          />
+        }
+      >
+        {pending ? <Spinner /> : <Trash2Icon />}
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Delete rule {code}?</AlertDialogTitle>
+          <AlertDialogDescription>
+            The rule leaves the rulebook immediately.
+            {findings > 0
+              ? ` This also permanently deletes ${findings} saved compliance finding${findings === 1 ? "" : "s"} produced under it.`
+              : " No saved findings reference it."}{" "}
+            This cannot be undone.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        {error ? <p className="text-sm text-destructive">{error}</p> : null}
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction onClick={confirm} disabled={pending}>
+            {pending ? <Spinner /> : null}
+            Delete rule
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   )
 }
 
@@ -157,15 +218,14 @@ function RuleFormDialog({
       return
     }
     startTransition(async () => {
-      try {
-        if (ruleId) await updateRule(ruleId, form)
-        else await createRule(form)
-        setForm(EMPTY)
-        setOpen(false)
-        router.refresh()
-      } catch {
-        setError("Could not save the rule. The code may already exist.")
+      const result = ruleId ? await updateRule(ruleId, form) : await createRule(form)
+      if (!result.ok) {
+        setError(result.error)
+        return
       }
+      setForm(EMPTY)
+      setOpen(false)
+      router.refresh()
     })
   }
 

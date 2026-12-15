@@ -4,6 +4,11 @@ import { z } from "zod"
 
 import { prisma } from "@/lib/db"
 import { fuzzyMatchVendor } from "@/lib/fuzzy"
+import {
+  isSameVendor,
+  loadVendorAliasIndex,
+  resolveVendorAlias,
+} from "@/lib/vendor-alias"
 import { extractDocumentFields } from "@/lib/agent/ocr"
 import { logStep } from "@/lib/agent/trajectory"
 
@@ -46,8 +51,16 @@ export function buildReconciliationTools(ctx: ToolContext) {
       }),
       execute: async ({ name_a, name_b }) => {
         const result = fuzzyMatchVendor(name_a, name_b)
-        await logTool(ctx, "fuzzy_match_vendor", { name_a, name_b }, result)
-        return result
+        const aliasIndex = await loadVendorAliasIndex()
+        const alias =
+          resolveVendorAlias(aliasIndex, name_b) ?? resolveVendorAlias(aliasIndex, name_a)
+        const enriched = {
+          ...result,
+          aliasVendor: alias?.vendor ?? null,
+          aliasMatch: alias ? isSameVendor(aliasIndex, name_a, name_b) : false,
+        }
+        await logTool(ctx, "fuzzy_match_vendor", { name_a, name_b }, enriched)
+        return enriched
       },
     }),
 
@@ -137,11 +150,14 @@ export function buildReconciliationTools(ctx: ToolContext) {
         reason: z.string().describe("Why this needs human review"),
       }),
       execute: async ({ item_ref, reason }) => {
-        const review = await prisma.reviewItem.create({
-          data: { kind: "reconciliation", refId: item_ref, reason },
-          select: { id: true },
-        })
-        const output = { reviewId: review.id, routed: true }
+        // The queue entry is created by the run once the result exists, so it
+        // always points at the submitted match result / document id.
+        const output = {
+          routed: true,
+          item_ref,
+          reason,
+          note: "Queued for human review when this run submits its result.",
+        }
         await logTool(ctx, "flag_for_human_review", { item_ref, reason }, output)
         return output
       },
@@ -198,11 +214,12 @@ export function buildComplianceTools(ctx: ToolContext) {
         reason: z.string().describe("Why this needs human review"),
       }),
       execute: async ({ item_ref, reason }) => {
-        const review = await prisma.reviewItem.create({
-          data: { kind: "compliance", refId: item_ref, reason },
-          select: { id: true },
-        })
-        const output = { reviewId: review.id, routed: true }
+        const output = {
+          routed: true,
+          item_ref,
+          reason,
+          note: "Queued for human review when this run submits its review.",
+        }
         await logTool(ctx, "flag_for_human_review", { item_ref, reason }, output)
         return output
       },

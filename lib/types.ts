@@ -17,6 +17,8 @@ export interface ExtractedInvoiceFields {
 export interface FuzzyMatchResult {
   score: number
   verdict: "exact" | "strong" | "moderate" | "weak" | "different"
+  aliasVendor?: string | null
+  aliasMatch?: boolean
 }
 
 export interface ReconciliationOutput {

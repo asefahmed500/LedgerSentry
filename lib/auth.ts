@@ -7,10 +7,16 @@ import { prisma } from "@/lib/db"
 export const SESSION_COOKIE = "ls_session"
 const MAX_AGE_SECONDS = 60 * 60 * 24 * 7
 
+const DEV_SECRET = "ledgersentry-dev-secret-change-me-in-production-0123456789"
+
 function secret() {
-  const value =
-    process.env.AUTH_SECRET ||
-    "ledgersentry-dev-secret-change-me-in-production-0123456789"
+  const value = process.env.AUTH_SECRET
+  if (!value) {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("AUTH_SECRET must be set in production")
+    }
+    return new TextEncoder().encode(DEV_SECRET)
+  }
   return new TextEncoder().encode(value)
 }
 

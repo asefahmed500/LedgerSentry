@@ -45,3 +45,12 @@ next-env.d.ts
 /public/uploads
 /public/scans
 /public/policy
+
+# private uploaded documents
+/storage
+
+# playwright artifacts
+/tests/.auth
+/tests/reports
+/test-results
+/playwright-report

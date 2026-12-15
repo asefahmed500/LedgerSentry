@@ -1,6 +1,7 @@
 import type { ReactNode } from "react"
 
 import { getCurrentUser } from "@/lib/auth"
+import { agentModelId } from "@/lib/agent/zhipu"
 import { AppSidebar } from "@/components/dashboard/app-sidebar"
 import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
@@ -19,7 +20,7 @@ export default async function DashboardLayout({
 
   return (
     <SidebarProvider>
-      <AppSidebar user={user} />
+      <AppSidebar user={user} model={agentModelId()} />
       <SidebarInset>
         <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
           <SidebarTrigger />

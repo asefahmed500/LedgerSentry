@@ -3,34 +3,42 @@
 import { revalidatePath } from "next/cache"
 
 import { getCurrentUser } from "@/lib/auth"
-import { prisma } from "@/lib/db"
+import {
+  decideReviewItem,
+  ReviewDecisionError,
+  type ReviewDecisionResult,
+} from "@/lib/review"
 
-export async function approveReviewItem(id: string) {
+export type ReviewActionState =
+  | ({ ok: true } & ReviewDecisionResult)
+  | { ok: false; error: string }
+
+async function decide(
+  id: string,
+  decision: "approved" | "rejected",
+  note?: string,
+): Promise<ReviewActionState> {
   const user = await getCurrentUser()
-  await prisma.reviewItem.update({
-    where: { id },
-    data: {
-      status: "approved",
-      decidedAt: new Date(),
-      decidedBy: user?.email || "reviewer",
-    },
-  })
-  revalidatePath("/dashboard/review")
-  revalidatePath("/dashboard")
-  revalidatePath("/dashboard/reports")
+  try {
+    const result = await decideReviewItem({ itemId: id, decision, note, user })
+    revalidatePath("/dashboard/review")
+    revalidatePath("/dashboard")
+    revalidatePath("/dashboard/reports")
+    revalidatePath("/dashboard/reconciliation")
+    revalidatePath("/dashboard/compliance")
+    return { ok: true, ...result }
+  } catch (error) {
+    if (error instanceof ReviewDecisionError) {
+      return { ok: false, error: error.message }
+    }
+    throw error
+  }
 }
 
-export async function rejectReviewItem(id: string) {
-  const user = await getCurrentUser()
-  await prisma.reviewItem.update({
-    where: { id },
-    data: {
-      status: "rejected",
-      decidedAt: new Date(),
-      decidedBy: user?.email || "reviewer",
-    },
-  })
-  revalidatePath("/dashboard/review")
-  revalidatePath("/dashboard")
-  revalidatePath("/dashboard/reports")
+export async function approveReviewItem(id: string, note?: string) {
+  return decide(id, "approved", note)
+}
+
+export async function rejectReviewItem(id: string, note?: string) {
+  return decide(id, "rejected", note)
 }

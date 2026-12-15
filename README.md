@@ -133,9 +133,28 @@ npm run dev        # http://localhost:3000
 - `/dashboard/reconciliation` — run baseline (all) or the agent per invoice; explanations + confidence
 - `/dashboard/compliance` — PO table, in-app PDF viewer, agent findings with clause citations
 - `/dashboard/reports` — agent findings across every processed document
-- `/dashboard/review` — human review queue (approve/reject with side-by-side evidence)
+- `/dashboard/review` — human review queue (approve/reject with side-by-side evidence; decisions are written back to the match/findings and approved fuzzy matches teach the vendor-alias registry)
 - `/dashboard/trajectories` — full tool-call logs per agent run (JSON export button)
 - `/dashboard/metrics` — baseline vs agent comparison
+
+Uploaded documents are private: they are stored under `storage/uploads/` (outside `public/`) and served only through the authenticated `/api/files/uploads/[name]` route.
+
+### Test
+
+Playwright + Chromium end-to-end suite (real browser, real API, real database):
+
+```bash
+npx playwright install chromium   # once
+npm run dev                       # in one terminal
+npm run test:e2e                  # visible/headed by default; QA_HEADLESS=1 for CI
+```
+
+Coverage: authentication and session lifecycle, every dashboard route, rulebook CRUD with server-side validation, invoice/PO upload wizards, baseline runs, real agent runs (skipped automatically when `ZHIPU_API_KEY` is empty), review-queue business effects, API error contracts, security checks (XSS, private files, path traversal, open redirect, rate limiting), responsive layouts at 1440/1366/768/390, and browser-health checks (no console errors, failed requests or hydration mismatches). Reports land in `tests/reports/`, traces and videos in `test-results/`.
+
+### Maintenance (existing installations)
+
+- `npx tsx scripts/migrate-uploads.ts` — move legacy `public/uploads` files into private `storage/uploads` and rewrite their DB paths (idempotent).
+- `npx tsx scripts/repair-review-items.ts` — repair review-queue rows that stored an invoice number / PO title instead of a record id (idempotent).
 
 ### Eval
 

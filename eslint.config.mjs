@@ -16,6 +16,11 @@ const eslintConfig = defineConfig([
     "generated/**",
     "public/**",
     "prisma/migrations/**",
+    // QA artifacts (reports, traces, videos) are not source:
+    "tests/reports/**",
+    "test-results/**",
+    "playwright-report/**",
+    "storage/**",
   ]),
 ]);
 

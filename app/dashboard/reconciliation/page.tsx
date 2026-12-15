@@ -2,6 +2,7 @@ export const dynamic = "force-dynamic"
 
 import { prisma } from "@/lib/db"
 import { fuzzyMatchVendor } from "@/lib/fuzzy"
+import { loadVendorAliasIndex, resolveVendorAlias } from "@/lib/vendor-alias"
 import {
   ReconciliationTable,
   type ReconciliationRow,
@@ -10,15 +11,18 @@ import { PageHeader } from "@/components/dashboard/page-header"
 import { RunBaselineButton } from "@/components/dashboard/run-baseline-button"
 
 export default async function ReconciliationPage() {
-  const invoices = await prisma.invoice.findMany({
-    orderBy: { number: "asc" },
-    include: {
-      matchResults: { include: { transaction: true } },
-      po: {
-        include: { results: { where: { engine: "agent" } } },
+  const [invoices, aliasIndex] = await Promise.all([
+    prisma.invoice.findMany({
+      orderBy: { number: "asc" },
+      include: {
+        matchResults: { include: { transaction: true } },
+        po: {
+          include: { results: { where: { engine: "agent" } } },
+        },
       },
-    },
-  })
+    }),
+    loadVendorAliasIndex(),
+  ])
 
   const rows: ReconciliationRow[] = invoices.map((invoice) => {
     const baseline = invoice.matchResults.find((m) => m.engine === "baseline")
@@ -26,10 +30,12 @@ export default async function ReconciliationPage() {
 
     let fuzzyScore: number | null = null
     let fuzzyVerdict: string | null = null
+    let aliasVendor: string | null = null
     if (agent?.transaction) {
       const fuzzy = fuzzyMatchVendor(invoice.vendorClean, agent.transaction.payer)
       fuzzyScore = fuzzy.score
       fuzzyVerdict = fuzzy.verdict
+      aliasVendor = resolveVendorAlias(aliasIndex, agent.transaction.payer)?.vendor ?? null
     }
 
     return {
@@ -59,6 +65,9 @@ export default async function ReconciliationPage() {
               : null,
             fuzzyScore,
             fuzzyVerdict,
+            aliasVendor,
+            reviewStatus: agent.reviewStatus,
+            reviewNote: agent.reviewNote,
             runId: agent.runId,
           }
         : null,

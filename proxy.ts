@@ -10,14 +10,21 @@ const PROTECTED = [
   "/api/upload",
   "/api/ocr",
   "/api/trajectories",
+  "/api/files",
 ]
 
 const AUTH_PAGES = ["/login", "/register"]
 
+const DEV_SECRET = "ledgersentry-dev-secret-change-me-in-production-0123456789"
+
 function secret() {
-  const value =
-    process.env.AUTH_SECRET ||
-    "ledgersentry-dev-secret-change-me-in-production-0123456789"
+  const value = process.env.AUTH_SECRET
+  if (!value) {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("AUTH_SECRET must be set in production")
+    }
+    return new TextEncoder().encode(DEV_SECRET)
+  }
   return new TextEncoder().encode(value)
 }
 
@@ -74,6 +81,7 @@ export const config = {
     "/api/upload/:path*",
     "/api/ocr/:path*",
     "/api/trajectories/:path*",
+    "/api/files/:path*",
     "/login",
     "/register",
   ],

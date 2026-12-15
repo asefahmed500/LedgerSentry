@@ -52,7 +52,7 @@ export default async function ReviewPage({
     .filter((item) => item.kind === "compliance")
     .map((item) => item.refId)
 
-  const [matchResults, documents] = await Promise.all([
+  const [matchResults, documents, legacyInvoices, legacyDocuments] = await Promise.all([
     reconciliationRefIds.length
       ? prisma.matchResult.findMany({
           where: { id: { in: reconciliationRefIds } },
@@ -65,10 +65,37 @@ export default async function ReviewPage({
           include: { results: { where: { engine: "agent" }, include: { rule: true } } },
         })
       : Promise.resolve([]),
+    // Older queue entries stored a human-readable reference (invoice number)
+    // instead of the match-result id. Resolve them so the evidence still shows.
+    reconciliationRefIds.length
+      ? prisma.invoice.findMany({
+          where: { number: { in: reconciliationRefIds } },
+          include: {
+            matchResults: {
+              where: { engine: "agent" },
+              include: { invoice: true, transaction: true },
+            },
+          },
+        })
+      : Promise.resolve([]),
+    complianceRefIds.length
+      ? prisma.policyDocument.findMany({
+          where: { title: { in: complianceRefIds } },
+          include: { results: { where: { engine: "agent" }, include: { rule: true } } },
+        })
+      : Promise.resolve([]),
   ])
 
   const matchById = new Map(matchResults.map((match) => [match.id, match]))
+  for (const invoice of legacyInvoices) {
+    for (const match of invoice.matchResults) {
+      if (!matchById.has(invoice.number)) matchById.set(invoice.number, match)
+    }
+  }
   const documentById = new Map(documents.map((doc) => [doc.id, doc]))
+  for (const document of legacyDocuments) {
+    if (!documentById.has(document.title)) documentById.set(document.title, document)
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -97,6 +124,7 @@ export default async function ReviewPage({
               status: item.status,
               decidedBy: item.decidedBy,
               decidedAt: item.decidedAt,
+              decisionNote: item.decisionNote,
               createdAt: item.createdAt,
             }
 
